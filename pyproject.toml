@@ -1,0 +1,85 @@
+[project]
+name = "job-helper"
+version = "0.1.0"
+description = "Ayuda personal para la búsqueda de empleo"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "jupyter>=1.1.1",
+    "playwright>=1.65.2",
+    "pydantic>=2.14.4",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py313"
+extend-exclude = [".agents", ".claude", ".opencode", "apm_modules"]
+
+# Contratos de «Verificación de fronteras» de docs/ARCHITECTURE.md.
+[tool.importlinter]
+root_package = "job_helper"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Capas: composition > infrastructure > application > domain"
+type = "layers"
+layers = [
+    "job_helper.composition",
+    "job_helper.infrastructure",
+    "job_helper.application",
+    "job_helper.domain",
+]
+
+[[tool.importlinter.contracts]]
+name = "Adaptadores de infraestructura independientes"
+type = "independence"
+modules = [
+    "job_helper.infrastructure.browser",
+    "job_helper.infrastructure.ai",
+    "job_helper.infrastructure.storage",
+]
+
+# En los dos contratos siguientes se revisa todo el paquete y se ignoran solo los
+# imports del adaptador autorizado: así la raíz de composición puede importar ese
+# adaptador sin que la cadena indirecta rompa el contrato. Las entradas ignoradas
+# no existen hasta que el adaptador importe la librería.
+[[tool.importlinter.contracts]]
+name = "LangChain y LangGraph solo en infrastructure.ai"
+type = "forbidden"
+source_modules = ["job_helper"]
+forbidden_modules = ["langchain", "langchain_core", "langchain_ollama", "langgraph"]
+ignore_imports = [
+    "job_helper.infrastructure.ai -> langchain",
+    "job_helper.infrastructure.ai -> langchain_core",
+    "job_helper.infrastructure.ai -> langchain_ollama",
+    "job_helper.infrastructure.ai -> langgraph",
+    "job_helper.infrastructure.ai.** -> langchain",
+    "job_helper.infrastructure.ai.** -> langchain_core",
+    "job_helper.infrastructure.ai.** -> langchain_ollama",
+    "job_helper.infrastructure.ai.** -> langgraph",
+]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+name = "Playwright solo en infrastructure.browser"
+type = "forbidden"
+source_modules = ["job_helper"]
+forbidden_modules = ["playwright"]
+ignore_imports = [
+    "job_helper.infrastructure.browser -> playwright",
+    "job_helper.infrastructure.browser.** -> playwright",
+]
+unmatched_ignore_imports_alerting = "none"
+
+[dependency-groups]
+dev = [
+    "import-linter>=2.17",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]

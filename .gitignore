@@ -5,4 +5,19 @@ apm_modules/
 # Local secrets and APM install state
 .env
 .env.*
+!.env.example
 .apm-local/
+
+# Python virtual environment and caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Jupyter checkpoints
+.ipynb_checkpoints/
+
+# Local data and generated output
+data/
+output/
