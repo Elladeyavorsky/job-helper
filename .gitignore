@@ -1,0 +1,8 @@
+
+# APM dependencies
+apm_modules/
+
+# Local secrets and APM install state
+.env
+.env.*
+.apm-local/
