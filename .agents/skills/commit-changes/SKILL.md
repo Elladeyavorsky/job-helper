@@ -14,7 +14,7 @@ Fuente: un commit es un conventional commit, como en [github-pr](https://www.ski
 
 #### Especificación de Argumentos
 
-1. **MENSAJE** _(Obligatorio)_: Conventional commit en inglés, `tipo: descripción`. El tipo es `feat`, `fix`, `docs`, `refactor`, `test`, `chore` o `knowledge`.
+1. **MENSAJE** _(Obligatorio)_: Conventional commit en inglés, `tipo: descripción`. El tipo es el de la tarea (`feat`, `fix`, `docs`, `refactor`, `test`, `chore` o `knowledge`) o, si describe mejor el trozo, `build`, `ci`, `perf`, `style` o `revert`.
 2. **FICHERO** _(Obligatorio, uno o más)_: Ruta desde la raíz del repo. Repite el argumento por cada fichero del trozo.
 
 #### Reglas de Invocación Críticas
@@ -34,5 +34,6 @@ Fuente: un commit es un conventional commit, como en [github-pr](https://www.ski
 
   Closes #42
   ```
+- **Comprobación del mensaje:** Antes del commit, el script comprueba el mensaje con `scripts/check-commit.sh`: uno de esos tipos, asunto en ASCII, descripción en minúscula sin punto final y, con `!`, `BREAKING CHANGE:` en el cuerpo. Si no pasa, escribe el motivo y no crea el commit.
 - **Escapado de caracteres**: Si el mensaje contiene comillas dobles (`"`), escápalas como `\"`.
 - **Procesamiento de respuestas**: El script lista el mensaje y los ficheros. El commit lleva solo esos ficheros: lo que ya estuviera preparado se queda preparado. Si el código de salida no es 0, reintenta solo con los ficheros que nombró la persona.

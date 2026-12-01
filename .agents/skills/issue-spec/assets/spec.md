@@ -25,13 +25,17 @@
 
 <!--
   El escenario se queda en Dado que / Cuando / Entonces.
-  El plan traduce cada nombre de escenario a un test.
+  El plan traduce cada nombre de escenario a un test o, si comprueba documentación o prosa,
+  a una comprobación de concepto.
+  El resultado dice qué pasa o qué tiene que decir un texto, sin fijar la redacción.
+  Un texto literal solo si la issue lo pide o es un contrato: un mensaje de error que otro
+  sistema lee, una clave o un nombre de comando.
 -->
 
 - **Escenario 1:** [Nombre del escenario]
   - **Dado que:** [Estado inicial]
   - **Cuando:** [Acción o evento]
-  - **Entonces:** [Resultado esperado exacto]
+  - **Entonces:** [Resultado que se puede comprobar]
 
 ### Casos de borde y errores
 

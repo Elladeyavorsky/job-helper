@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Hace un commit solo con los ficheros nombrados.
+# Antes comprueba el mensaje con check-commit.sh: si no pasa, no crea nada.
 # Lo demás que estuviera preparado sigue preparado.
 
 set -euo pipefail
 
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(git rev-parse --show-toplevel 2>/dev/null) || {
   echo "No es un repositorio git." >&2
   exit 1
@@ -17,6 +19,8 @@ fi
 
 message=$1
 shift
+
+bash "${here}/check-commit.sh" "$message"
 
 for path in "$@"; do
   case "$path" in
