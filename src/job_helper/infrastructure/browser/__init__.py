@@ -1,0 +1,1 @@
+"""Infraestructura: adaptador de navegador."""
