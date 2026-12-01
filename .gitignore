@@ -21,3 +21,7 @@ __pycache__/
 # Local data and generated output
 data/
 output/
+
+# The person's real profile and criteria (only the *.example.* templates are tracked)
+/profile.md
+/criteria.yaml

@@ -1,6 +1,6 @@
 # job-helper
 
-job-helper es una ayuda personal para la búsqueda de empleo. Hoy contiene la base del proyecto. El paquete Python `job_helper` tiene vacías sus tres capas: aplicación, dominio e infraestructura. La presentación es la carpeta `notebooks/`, fuera del paquete y sin notebooks. Completan la base los tests, el linter y la verificación de fronteras entre capas.
+job-helper es una ayuda personal para la búsqueda de empleo. Hoy contiene la base del proyecto. El paquete Python `job_helper` tiene vacías sus tres capas: aplicación, dominio e infraestructura. La presentación es la carpeta `notebooks/`, fuera del paquete y sin notebooks. Completan la base las plantillas del perfil y de los criterios, los tests, el linter y la verificación de fronteras entre capas.
 
 ## Estado
 
@@ -9,7 +9,9 @@ Existe:
 - El proyecto uv con Python 3.13 y `uv.lock` versionado.
 - El paquete `src/job_helper/` con las capas de aplicación, dominio e infraestructura (adaptadores `browser/`, `ai/` y `storage/`) y la raíz de composición `composition.py`, todos sin lógica.
 - La carpeta `notebooks/` de la presentación, fuera del paquete y sin notebooks.
+- Las plantillas `profile.example.md` y `criteria.example.yaml`, con datos inventados. Ver [Perfil y criterios](#perfil-y-criterios).
 - Un test que importa el paquete, sus capas y sus adaptadores.
+- Un test que comprueba la estructura de las plantillas y que git ignora los ficheros reales.
 - Los contratos de import-linter que protegen las fronteras entre capas.
 
 Previsto:
@@ -29,10 +31,12 @@ Previsto:
 
 ## Instalación y comandos
 
+`uv sync` crea `.venv/` con las dependencias. `uv run playwright install chromium` descarga Chromium para Playwright. La tercera línea crea el `.env` local a partir de `.env.example` solo si no existe, así que no pisa uno ya relleno; git lo ignora.
+
 ```sh
-uv sync                              # crea .venv/ con las dependencias
-uv run playwright install chromium   # descarga Chromium para Playwright
-[ -f .env ] || cp .env.example .env  # crea el .env local si no existe; git lo ignora
+uv sync
+uv run playwright install chromium
+[ -f .env ] || cp .env.example .env
 ```
 
 `.env.example` trae las claves `GITHUB_TOKEN`, `OLLAMA_BASE_URL` y `OLLAMA_MODEL`. Los valores reales van en `.env`, que no se versiona.
@@ -45,6 +49,24 @@ uv run playwright install chromium   # descarga Chromium para Playwright
 | Fronteras entre capas | `uv run lint-imports` |
 
 Ruff excluye los ficheros de la instalación de APM (`.agents/`, `.claude/`, `.opencode/` y `apm_modules/`), y pytest solo recoge los tests de `tests/`.
+
+## Perfil y criterios
+
+job-helper puntuará las ofertas frente a dos ficheros de la persona, en la raíz del repositorio:
+
+- `profile.md`: el perfil en Markdown (resumen, experiencia, formación, stack, idiomas, qué busca, qué no quiere y ejemplos de ofertas).
+- `criteria.yaml`: las búsquedas, los límites, las preferencias, las exclusiones, los idiomas aceptados, las indicaciones para el modelo, la rúbrica de puntuación y sus reglas.
+
+Cada fichero se crea copiando su plantilla y se rellena en local. Cada línea copia solo si el fichero real no existe, así que no pisa un perfil ni unos criterios ya rellenos:
+
+```sh
+[ -f profile.md ] || cp profile.example.md profile.md
+[ -f criteria.yaml ] || cp criteria.example.yaml criteria.yaml
+```
+
+Los comentarios de `criteria.example.yaml` explican cada campo.
+
+`.gitignore` deja fuera `profile.md` y `criteria.yaml` de la raíz, así que los ficheros reales no se suben. Las plantillas sí se versionan.
 
 ## Límites del uso de LinkedIn
 
