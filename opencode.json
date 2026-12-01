@@ -1,0 +1,13 @@
+{
+  "mcp": {
+    "eur-lex": {
+      "type": "local",
+      "enabled": true,
+      "command": [
+        "npx",
+        "-y",
+        "@cyanheads/eur-lex-mcp-server@0.21.0"
+      ]
+    }
+  }
+}
