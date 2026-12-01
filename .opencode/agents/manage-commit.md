@@ -35,4 +35,4 @@ skills:
 ## 5. Manejo de Errores y Excepciones
 
 - **Si el commit de trabajo no trae ficheros:** Di qué ficheros faltan antes de hacer el commit.
-- **Si git rechaza el commit:** Devuelve el texto del script y deja el mensaje como está: si conviene cambiarlo, lo decide el orquestador.
+- **Si git o el script rechazan el commit:** Devuelve el texto del script y deja el mensaje como está: si conviene cambiarlo, lo decide el orquestador.

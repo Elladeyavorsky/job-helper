@@ -35,16 +35,26 @@
 
 ### Traducción a tests
 
-<!-- Cada nombre de escenario de la spec apunta a un test. Esto lo escribe code-tester. -->
+<!--
+  Cada nombre de escenario de la spec apunta a un test o a «Comprobación de concepto».
+  El test lo escribe code-tester y comprueba estructura o comportamiento: secciones presentes,
+  claves, tipos, valores, que git ignore un fichero. No compara la redacción.
+  Un escenario sobre documentación o prosa va a «Comprobación de concepto», sin test.
+-->
 
 - **Escenario 1:** [Nombre] → `ruta/del/test::nombre_del_test`
+- **Escenario 2:** [Nombre] → Comprobación de concepto
 
 ### Comprobación de concepto
 
-<!-- Qué frase de la documentación tiene que decir lo mismo que el código. No es un test: lo lee concept-tester. -->
+<!--
+  Qué tiene que decir la documentación para coincidir con el código: «el README explica cómo
+  copiar las plantillas». Describe el contenido, no la frase exacta. Un texto literal solo si
+  la issue lo pide o es un contrato. No es un test: lo revisa concept-tester.
+-->
 
 - **Documento:** `docs/<fichero>.md`
-  - **Frase:** [Qué tiene que seguir diciendo]
+  - **Tiene que decir:** [Qué explica el documento]
   - **Código:** `ruta/al/fichero.ext`
 
 ### Estilo
