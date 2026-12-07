@@ -81,10 +81,10 @@ uv run python -c "from job_helper.composition import build_check_profile_and_cri
 
 La carga exige lo que traen las plantillas:
 
-- `profile.md` tiene las nueve secciones de nivel 2 de `profile.example.md`, con el mismo título, y dentro de Stack las subsecciones Dominado y En aprendizaje. Ninguna está vacía, repetida o de más.
-- `criteria.yaml` tiene las claves y la anidación de `criteria.example.yaml`, sin claves de más y con el tipo de cada valor. Los textos no están vacíos y `posted_within` es `r` seguida de los segundos, un entero de 1 o más, como `r86400`. Además cumple las reglas de los criterios: listas de búsquedas, roles, lugares e idiomas no vacías, límites de 1 o más, `fit_threshold` de 0 a 100, salarios no negativos con el rango deseado en orden, pesos de la rúbrica no negativos que suman 100 y búsquedas planificadas que no superan `limits.max_searches`.
+- `profile.md` tiene las nueve secciones de nivel 2 de `profile.example.md`, con el mismo título, y dentro de Stack las subsecciones Dominado y En aprendizaje. Ninguna está vacía, repetida o de más, y Stack no tiene texto propio fuera de esas dos subsecciones.
+- `criteria.yaml` tiene las claves y la anidación de `criteria.example.yaml`, sin claves de más ni repetidas en un mismo mapa y con el tipo de cada valor. La repetición cuenta también dentro de un mapa fusionado con `<<`; la propia clave `<<` puede aparecer más de una vez en un mapa y redefinir una clave que aporta la fusión sí vale. Los textos no están vacíos y `posted_within` es `r` seguida de los segundos, un entero de 1 o más, como `r86400`. Además cumple las reglas de los criterios: listas de búsquedas, roles, lugares e idiomas no vacías, límites de 1 o más, `fit_threshold` de 0 a 100, salarios no negativos con el rango deseado en orden, pesos de la rúbrica no negativos que suman 100 y búsquedas planificadas que no superan `limits.max_searches`.
 
-La carga para en el primer error y lanza `DomainError`, que se importa de `job_helper.application`. El error lleva `code`, `kind`, `source` (la ruta del fichero tal como se pasó) y `field` (el campo, como `limits.max_searches` o `searches[0].modality`, o el título de la sección del perfil). En `not_found` y `malformed`, `field` está vacío. Su texto nombra el fichero, el campo si lo hay y el código. No copia los valores de los criterios ni el texto de las secciones del perfil; el título de una sección o la clave que sobra sí aparecen, en `profile.unexpected` y `criteria.unexpected`. Otro fallo del sistema de ficheros, como la falta de permiso, no es un `DomainError`: sube como el error técnico de Python.
+La carga para en el primer error y lanza `DomainError`, que se importa de `job_helper.application`. El error lleva `code`, `kind`, `source` (la ruta del fichero tal como se pasó) y `field` (el campo, como `limits.max_searches` o `searches[0].modality`, o el título de la sección del perfil). En `not_found` y `malformed`, `field` está vacío. Su texto nombra el fichero, el campo si lo hay y el código. No copia los valores de los criterios ni el texto de las secciones del perfil; el título de una sección y la clave que sobra o se repite sí aparecen, en `profile.unexpected` y `criteria.unexpected`. Otro fallo del sistema de ficheros, como la falta de permiso, no es un `DomainError`: sube como el error técnico de Python.
 
 | Código | Cuándo |
 | --- | --- |
@@ -92,7 +92,7 @@ La carga para en el primer error y lanza `DomainError`, que se importa de `job_h
 | `profile.malformed`, `criteria.malformed` | El fichero no se puede leer como UTF-8, o los criterios no son un YAML con un mapa en la raíz. |
 | `profile.missing`, `criteria.missing` | Falta una sección o una clave. |
 | `profile.empty` | Una sección está vacía. |
-| `profile.unexpected`, `criteria.unexpected` | Sobra o se repite una sección, o sobra una clave. |
+| `profile.unexpected`, `criteria.unexpected` | Sobra o se repite una sección, Stack tiene texto propio, o sobra o se repite una clave. |
 | `criteria.invalid` | Un valor no tiene el tipo esperado, está vacío o fuera de rango. |
 | `criteria.order` | El rango de salario deseado empieza por el valor mayor. |
 | `criteria.total` | Los pesos de la rúbrica no suman 100. |

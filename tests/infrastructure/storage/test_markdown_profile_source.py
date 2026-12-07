@@ -37,6 +37,12 @@ def _with_body(markdown: str, heading: str, body: str) -> str:
     return f"{markdown[:start]}{heading}\n\n{body}\n\n{markdown[end:]}"
 
 
+def _with_stack_text(markdown: str, text: str) -> str:
+    """Añade texto propio a Stack, antes de su primer título de nivel 3."""
+    assert "## Stack\n" in markdown
+    return markdown.replace("## Stack\n", f"## Stack\n\n{text}\n", 1)
+
+
 def _write(tmp_path: Path, markdown: str) -> Path:
     path = tmp_path / "copia.md"
     path.write_text(markdown, encoding="utf-8")
@@ -193,16 +199,36 @@ def test_unexpected_section(tmp_path: Path, markdown: str, field: str) -> None:
     _assert_error(_load_error(path), path, "profile.unexpected", field)
 
 
+@pytest.mark.parametrize(
+    "text",
+    ["Un párrafo.", "- Python", "#### Detalle"],
+    ids=["paragraph", "list", "level-4-heading"],
+)
+def test_stack_text_outside_subsections(tmp_path: Path, text: str) -> None:
+    # Escenario 26
+    path = _write(tmp_path, _with_stack_text(TEMPLATE, text))
+
+    _assert_error(_load_error(path), path, "profile.unexpected", "Stack")
+
+
 def test_first_error_follows_fixed_order(tmp_path: Path) -> None:
     # RNF-05: primero lo que falta, después lo que sobra y al final lo vacío.
     empty = _with_body(TEMPLATE, "## Resumen", "")
     extra = empty + "\n## Zeta\n\nz\n\n## Alfa\n\na\n"
     missing = _without(_without(extra, "## Idiomas"), "## Experiencia")
 
+    # El texto propio de Stack sobra en la posición de Stack en el fichero.
+    stack = _with_stack_text(TEMPLATE, "texto")
+    earlier = stack.replace("## Stack", "## Zeta\n\nz\n\n## Stack")
+
     for markdown, code, field in [
         (missing, "profile.missing", "Experiencia"),
         (extra, "profile.unexpected", "Zeta"),
         (empty, "profile.empty", "Resumen"),
+        (_without(stack, "## Idiomas"), "profile.missing", "Idiomas"),
+        (_with_body(stack, "## Resumen", ""), "profile.unexpected", "Stack"),
+        (stack + "\n## Alfa\n\na\n", "profile.unexpected", "Stack"),
+        (earlier, "profile.unexpected", "Zeta"),
     ]:
         path = _write(tmp_path, markdown)
         _assert_error(_load_error(path), path, code, field)
@@ -214,11 +240,12 @@ def test_first_error_follows_fixed_order(tmp_path: Path) -> None:
         _without(TEMPLATE, "## Idiomas"),
         _with_body(TEMPLATE, "## Idiomas", ""),
         TEMPLATE + "\n## Aficiones\n\ntexto\n",
+        _with_stack_text(TEMPLATE, SENTINEL),
     ],
-    ids=["missing", "empty", "unexpected"],
+    ids=["missing", "empty", "unexpected", "stack-text"],
 )
 def test_error_does_not_copy_profile(tmp_path: Path, markdown: str) -> None:
-    # Escenario 14
+    # Escenarios 14 y 27
     path = _write(tmp_path, _with_body(markdown, "## Resumen", SENTINEL))
 
     _assert_chain_without_sentinel(_load_error(path))

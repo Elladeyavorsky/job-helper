@@ -42,6 +42,22 @@ def _set(keys: Keys, value: object) -> Callable[[dict[str, Any]], None]:
     return change
 
 
+def _edit(text: str, old: str, new: str) -> str:
+    """Cambia la primera aparición de unas líneas del texto de la plantilla."""
+    assert old in text, old
+    return text.replace(old, new, 1)
+
+
+def _write_text(tmp_path: Path, *changes: tuple[str, str]) -> Path:
+    """Copia editada como texto: PyYAML perdería las repeticiones y las fusiones."""
+    text = EXAMPLE.read_text(encoding="utf-8")
+    for old, new in changes:
+        text = _edit(text, old, new)
+    path = tmp_path / "copia.yaml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
 def _load_error(path: Path) -> DomainError:
     with pytest.raises(DomainError) as caught:
         YamlCriteriaSource(path).load_criteria()
@@ -308,3 +324,143 @@ def test_syntax_error_text_does_not_copy_line(tmp_path: Path) -> None:
     assert error.code == "criteria.malformed"
     assert SENTINEL not in str(error)
     assert SENTINEL not in repr(error)
+
+
+_MAX_SEARCHES = "  max_searches: 3\n"
+_MINIMUM = "    minimum: 30000\n"
+_REPEATED_MINIMUM = (_MINIMUM, _MINIMUM * 2)
+# Segunda `limits` en la raíz, válida: es la que se queda `safe_load`.
+_REPEATED_LIMITS = (
+    "rules:\n",
+    "limits:\n  max_searches: 3\n  max_offers_opened: 30\n  fit_threshold: 70\nrules:\n",
+)
+
+
+@pytest.mark.parametrize(
+    ("change", "field"),
+    [
+        (_REPEATED_LIMITS, "limits"),
+        (_REPEATED_MINIMUM, "preferences.salary.minimum"),
+        (
+            ("  - roles:\n", "  - roles:\n      - Otro\n    roles:\n"),
+            "searches[0].roles",
+        ),
+        (
+            (_MAX_SEARCHES, "  max_searches: muchas\n" + _MAX_SEARCHES),
+            "limits.max_searches",
+        ),
+        (
+            (_MAX_SEARCHES, _MAX_SEARCHES + '  "max_searches": 3\n'),
+            "limits.max_searches",
+        ),
+        (
+            (_MAX_SEARCHES, "  <<: {max_searches: 3, max_searches: 3}\n"),
+            "limits.max_searches",
+        ),
+    ],
+    ids=[
+        "root",
+        "nested",
+        "list-item",
+        "first-value-invalid",
+        "quoted",
+        "inline-merge",
+    ],
+)
+def test_repeated_key(tmp_path: Path, change: tuple[str, str], field: str) -> None:
+    # Escenarios 23 y 24, CB-09 y CB-10
+    path = _write_text(tmp_path, change)
+
+    _assert_error(_load_error(path), path, "criteria.unexpected", field)
+
+
+_SECOND_POSTED_WITHIN = (
+    "    # Antigüedad máxima de la oferta: últimas 24 horas (f_TPR=r86400).\n"
+    "    posted_within: r86400\n"
+)
+
+
+@pytest.mark.parametrize(
+    "merge",
+    ["  - <<: *base\n", "  - <<: *base\n    <<: *base\n"],
+    ids=["one-merge-key", "two-merge-keys"],
+)
+def test_merge_redefinition_is_not_repeated(tmp_path: Path, merge: str) -> None:
+    # Escenario 25: `searches[1]` hereda `posted_within` y redefine el resto.
+    path = _write_text(
+        tmp_path,
+        ("  - roles:\n", "  - &base\n    roles:\n"),
+        ("    posted_within: r86400\n", "    posted_within: r3600\n"),
+        ("  - roles:\n", merge + "    roles:\n"),
+        (_SECOND_POSTED_WITHIN, ""),
+    )
+
+    second = YamlCriteriaSource(path).load_criteria().searches[1]
+
+    assert second.modality == Modality.HYBRID
+    assert second.locations == ("Villaejemplo", "Puerto Inventado")
+    assert second.posted_within == "r3600"
+
+
+def test_repeated_key_does_not_copy_value(tmp_path: Path) -> None:
+    # Escenario 27 y RNF-10
+    path = _write_text(
+        tmp_path, (_MAX_SEARCHES, f"  max_searches: {SENTINEL}\n" + _MAX_SEARCHES)
+    )
+
+    error = _load_error(path)
+
+    assert error.code == "criteria.unexpected"
+    assert SENTINEL not in str(error)
+    assert SENTINEL not in repr(error)
+
+
+@pytest.mark.parametrize(
+    ("change", "code", "field"),
+    [
+        (("  fit_threshold: 70\n", ""), "criteria.missing", "limits.fit_threshold"),
+        (
+            ("rules:\n", "extra: 1\nrules:\n"),
+            "criteria.unexpected",
+            "extra",
+        ),
+        (
+            ("  fit_threshold: 70\n", "  fit_threshold: alto\n"),
+            "criteria.invalid",
+            "limits.fit_threshold",
+        ),
+        (
+            ("  role_fit: 30\n", "  role_fit: 31\n"),
+            "criteria.unexpected",
+            "preferences.salary.minimum",
+        ),
+        (
+            (_MAX_SEARCHES, _MAX_SEARCHES * 2),
+            "criteria.unexpected",
+            "limits.max_searches",
+        ),
+    ],
+    ids=["missing", "extra-key", "invalid", "domain-rule", "first-repetition"],
+)
+def test_repeated_key_order(
+    tmp_path: Path, change: tuple[str, str], code: str, field: str
+) -> None:
+    # Escenario 28 y RNF-09: cada copia repite `minimum` y lleva además otro fallo.
+    path = _write_text(tmp_path, _REPEATED_MINIMUM, change)
+
+    _assert_error(_load_error(path), path, code, field)
+
+
+def test_compose_failure_is_malformed(monkeypatch: pytest.MonkeyPatch) -> None:
+    # CB-12
+    failure = RuntimeError("fallo al componer")
+
+    def compose(*args: object, **kwargs: object) -> None:
+        raise failure
+
+    monkeypatch.setattr(yaml, "compose", compose)
+
+    error = _load_error(EXAMPLE)
+
+    _assert_error(error, EXAMPLE, "criteria.malformed", None)
+    assert error.__cause__ is failure

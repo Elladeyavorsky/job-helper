@@ -10,7 +10,8 @@ _HEADING = re.compile(r"^(##|###)[ \t]+(.*?)[ \t]*$", re.MULTILINE)
 _STACK = "Stack"
 
 # Secciones y subsecciones obligatorias, en el orden de la plantilla, con el campo
-# de `Profile` que llena cada una. Stack no tiene campo: lo llenan sus subsecciones.
+# de `Profile` que llena cada una. Stack no tiene campo: lo llenan sus subsecciones y
+# no admite texto propio.
 _SECTIONS: dict[tuple[str, ...], str | None] = {
     ("Resumen",): "summary",
     ("Experiencia",): "experience",
@@ -69,8 +70,9 @@ class MarkdownProfileSource(ProfileSource):
             if key not in present:
                 self._reject("missing", key)
         seen = set()
-        for key, _ in sections:
-            if key not in _SECTIONS or key in seen:
+        for key, body in sections:
+            own_stack_text = key == (_STACK,) and body
+            if key not in _SECTIONS or key in seen or own_stack_text:
                 self._reject("unexpected", key)
             seen.add(key)
         bodies = dict(sections)
@@ -94,7 +96,9 @@ def _split_sections(markdown: str) -> list[tuple[tuple[str, ...], str]]:
             parent = title
             key = (title,)
             # Una sección incluye sus subsecciones: acaba en la siguiente de nivel 2.
-            following = [other for other in following if other[1] == "##"]
+            # La de Stack no: su cuerpo es solo su texto propio.
+            if title != _STACK:
+                following = [other for other in following if other[1] == "##"]
         elif parent == _STACK:
             key = (_STACK, title)
         else:
