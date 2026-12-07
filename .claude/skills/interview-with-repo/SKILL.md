@@ -10,7 +10,9 @@ description: "Entrevista en tandas de preguntas para afilar un cambio que vive e
 
 #### Cómo entrevistar
 
-1. Haz las preguntas que necesites en cada tanda, cada una con su respuesta recomendada. Espera las respuestas antes de la tanda siguiente.
-2. Si la respuesta está en el repositorio, léelo y no preguntes eso.
-3. Cuando un término quede claro, dilo con las palabras del proyecto.
-4. Devuelve qué hay que hacer, cómo se comprueba y qué decisiones no están en el proyecto. Deja los términos y las decisiones en ese resumen, no en ficheros de glosario ni de decisión. El resumen único lo cierra `help-me-to-think` cuando ya no quede otra entrevista.
+1. Antes de la primera tanda, lanza el subagente `repo-reader` con la idea de la persona y las rutas e issues que nombra. Devuelve un resumen con código, documentación, referencias y lo que el repositorio no responde, con sus rutas e issues. Pregunta con ese resumen.
+2. Haz las preguntas que necesites en cada tanda, cada una con su respuesta recomendada. Espera las respuestas antes de la tanda siguiente.
+3. Durante la entrevista no leas ficheros del repositorio ni issues. Si una respuesta abre una duda que el resumen no cubre, lanza `repo-reader` otra vez con esa pregunta concreta: continuado si la herramienta lo permite, nuevo si no. Si la respuesta está en el resumen, no preguntes eso. Si `repo-reader` dice que no pudo leer algo que nombró la persona, pregúntaselo a la persona.
+4. Cuando un término quede claro, dilo con las palabras del proyecto.
+5. Si el resumen dice que el proyecto no tiene `docs/ARCHITECTURE.md` y la tarea lo hará crear, pregunta si es un solo dominio o varios subdominios con poco en común, con la respuesta recomendada «un solo dominio, solo por capa». No lo preguntes si lo que el resumen dice del árbol y el framework, o la petición, ya lo responden. La respuesta va al resumen como decisión para `concept-developer`.
+6. Devuelve qué hay que hacer, cómo se comprueba y qué decisiones no están en el proyecto. Deja los términos y las decisiones en ese resumen, no en ficheros de glosario ni de decisión. El resumen único lo cierra `help-me-to-think` cuando ya no quede otra entrevista.

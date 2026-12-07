@@ -41,7 +41,7 @@ La carpeta de esta skill es la que contiene este `SKILL.md`: en opencode, Cursor
   3. Pregunta **una vez**: «¿Las aceptas? [Enter = sí | nombre de una librería para quitarla o añadir otra]». Repite hasta que acepte.
   4. Mira `key` en la salida de `detect`:
      - Si `key.inEnv` es `true`, la clave ya está en el `.env`: propón usarla con `--with-key`.
-     - Si no, pregunta si quiere usar una (gratis en context7.com/dashboard; da más límite de peticiones). Si dice que sí, dile que añada `CONTEXT7_API_KEY=su-clave` a su `.env`, junto a `GITHUB_TOKEN`, y que la añada ella misma: la clave no se pega en el chat, porque quedaría en el historial.
+     - Si no, pregunta si quiere usar una (gratis en context7.com/dashboard; da más límite de peticiones). Si dice que sí, dile que añada `CONTEXT7_API_KEY=su-clave` a su `.env`, junto a `FORGE_TOKEN`, y que la añada ella misma: la clave no se pega en el chat, porque quedaría en el historial.
      - Si no la quiere, sigue sin `--with-key`: Context7 funciona sin clave con el límite por defecto.
   5. Lanza `apply --libs LISTA` (con `--with-key` si procede). Muestra una tabla final con herramienta, archivo de configuración, archivo de regla y `result`, y las `notes`.
   6. Recuerda recargar el editor, o la sesión de opencode, Claude Code o Codex, para que cargue el MCP.

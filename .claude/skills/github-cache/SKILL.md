@@ -1,13 +1,13 @@
 ---
 name: github-cache
-description: "Reutiliza alias y datos públicos de colaboradores al resolver los revisores de una pull request. La usa manage-pr al pedir revisión."
+description: "Reutiliza alias y datos públicos de colaboradores al resolver los revisores de una pull request. La usa el orquestador al pedir revisión."
 ---
 
 # Caché de revisores
 
-Sirve para los dos forges. Requiere Node 24+ y Git. En GitHub, además `gh` y el `GITHUB_TOKEN` del `.env` del proyecto; respeta `GH_HOST`. El script lanza `gh` con ese token, no con la sesión de `gh`, e identifica la cuenta del token para aislar sus datos.
+Sirve para los dos forges. Requiere Node 24+ y Git. En GitHub, además `gh` y el `FORGE_TOKEN` del `.env` del proyecto; respeta `GH_HOST`. El script lanza `gh` con ese token, no con la sesión de `gh`, e identifica la cuenta del token para aislar sus datos.
 
-En GitLab requiere `curl` y el `GITLAB_TOKEN` del `.env`. Los comandos son los mismos: `OWNER/REPO` es la ruta completa del proyecto, con sus subgrupos, y el directorio son sus miembros, incluidos los heredados.
+En GitLab requiere `curl` y el `FORGE_TOKEN` del `.env`. Los comandos son los mismos: `OWNER/REPO` es la ruta completa del proyecto, con sus subgrupos, y el directorio son sus miembros, incluidos los heredados.
 
 Desde la raíz del repositorio git, ejecutar `node "<carpeta de esta skill>/scripts/github-cache.mjs"` con los siguientes comandos. La carpeta de esta skill es la que contiene este `SKILL.md`: en opencode, Cursor y Codex, `.agents/skills/github-cache`; en Claude Code, `${CLAUDE_SKILL_DIR}`.
 

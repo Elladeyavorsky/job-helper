@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Resume la rama, la rama base, el modo, el forge, el token del .env, Node, el remoto y los cambios locales.
+# Resume la rama, la rama base, el modo, el forge, el token del .env, Node, OpenCode si hay CLI, el remoto y los cambios locales.
 
 set -euo pipefail
 
@@ -160,9 +160,25 @@ fi
 
 gitlab="$(dirname "${BASH_SOURCE[0]}")/gitlab.mjs"
 token=no
-token_error=$(mktemp)
-forge_error=$(mktemp)
-trap 'rm -f "$token_error" "$forge_error"' EXIT
+token_error=$(mktemp "${TMPDIR:-/tmp}/check-status.XXXXXX")
+forge_error=$(mktemp "${TMPDIR:-/tmp}/check-status.XXXXXX")
+user_error=$(mktemp "${TMPDIR:-/tmp}/check-status.XXXXXX")
+trap 'rm -f "$token_error" "$forge_error" "$user_error"' EXIT
+
+# Por qué falló gh api user. Aquí gh lleva el GITHUB_TOKEN del .env como GH_TOKEN, que gana a la sesión de gh.
+# Solo «Bad credentials» es un rechazo del token. Cualquier otro error se repite tal cual: no se adivina la causa.
+github_user_failure() {
+  local error=$1
+  if grep -qiE 'Bad credentials' "$error"; then
+    echo "GitHub rechaza el token del .env (GITHUB_TOKEN, que el script pasa a gh como GH_TOKEN; no la sesión de gh). Crea otro y cámbialo."
+  elif grep -qiE 'error connecting|dial tcp|proxyconnect|connection refused|no such host|could not resolve|timeout|network is unreachable|connection reset|unexpected EOF' "$error"; then
+    echo "la red está bloqueada: no se pudo conectar con GitHub. Comprueba la red o el sandbox; el token del .env no se ha comprobado."
+  elif [[ -s "$error" ]]; then
+    echo "no se pudo comprobar la cuenta: $(sed -n 1p "$error")"
+  else
+    echo "no se pudo comprobar la cuenta."
+  fi
+}
 
 # Sin Node: dice si el repositorio es de GitLab, por GIT_WORKFLOW_FORGE (entorno o .env) o por origin.
 looks_like_gitlab() {
@@ -192,7 +208,7 @@ if command -v node >/dev/null 2>&1; then
   forge_status=0
   forge=$(node "$gitlab" forge 2>"$forge_error") || forge_status=$?
   if [[ $forge_status -eq 3 ]]; then
-    # Falta GITHUB_TOKEN en un host propio: se dice cómo declarar GitLab y se sigue como en GitHub.
+    # Falta FORGE_TOKEN en un host propio: se dice cómo declarar GitLab y se sigue como en GitHub.
     echo "Forge: $(cat "$forge_error")"
     forge=github
   elif [[ $forge_status -ne 0 || ( "$forge" != github && "$forge" != gitlab ) ]]; then
@@ -204,6 +220,23 @@ elif looks_like_gitlab; then
   forge=gitlab
 fi
 
+# Compara X.Y.Z numéricamente (0 si got >= need).
+opencode_at_least() {
+  local got=$1 need=$2 i
+  local -a g n
+  IFS=. read -r -a g <<<"$got"
+  IFS=. read -r -a n <<<"$need"
+  for i in 0 1 2; do
+    if (( 10#${g[i]:-0} > 10#${n[i]:-0} )); then
+      return 0
+    fi
+    if (( 10#${g[i]:-0} < 10#${n[i]:-0} )); then
+      return 1
+    fi
+  done
+  return 0
+}
+
 if [[ "$forge" == gitlab ]]; then
   if command -v node >/dev/null 2>&1; then
     node "$gitlab" status 2>&1 || true
@@ -214,19 +247,29 @@ elif [[ "$forge" == github ]]; then
   source "$(dirname "${BASH_SOURCE[0]}")/gh.sh"
   if load_github_token 2>"$token_error"; then
     token=yes
-    echo "Token de GitHub: GITHUB_TOKEN en .env"
+    echo "Token de GitHub: ${FORGE_TOKEN_NAME} en .env"
   else
     echo "Token de GitHub: $(cat "$token_error")"
   fi
 
   if ! command -v gh >/dev/null 2>&1; then
     echo "GitHub CLI: no instalado. Hace falta para la issue, la pull request, las etiquetas y la spec."
-  elif [[ "$token" == no ]]; then
-    echo "GitHub CLI: instalado, sin token"
-  elif login=$(gh api user --jq .login 2>/dev/null) && [[ -n "$login" ]]; then
-    echo "GitHub CLI: cuenta ${login}"
   else
-    echo "GitHub CLI: GitHub rechaza el token del .env. Crea otro y cámbialo."
+    if [[ "$token" == no ]]; then
+      echo "GitHub CLI: instalado, sin token"
+    elif login=$(gh api user --jq .login 2>"$user_error") && [[ -n "$login" ]]; then
+      echo "GitHub CLI: cuenta ${login}"
+    else
+      echo "GitHub CLI: $(github_user_failure "$user_error")"
+    fi
+    # Si gh es anterior a 2.82.1, avisa y sigue: gh pr edit falla en esas versiones.
+    if gh_version_raw=$(gh version 2>/dev/null) &&
+      [[ "$gh_version_raw" =~ gh\ version\ ([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+      gh_version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+      if ! opencode_at_least "$gh_version" 2.82.1; then
+        echo "gh ${gh_version}: GitHub CLI está desactualizado. Actualiza gh a 2.82.1 o superior: gh pr edit falla en versiones antiguas. Aviso no bloqueante."
+      fi
+    fi
   fi
 fi
 
@@ -241,6 +284,20 @@ else
   fi
 fi
 
+if command -v opencode >/dev/null 2>&1; then
+  if opencode_raw=$(opencode --version 2>/dev/null) &&
+    [[ "$opencode_raw" =~ ([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+    opencode_version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+    if opencode_at_least "$opencode_version" 2.4.3; then
+      echo "OpenCode: ${opencode_version}"
+    else
+      echo "OpenCode: ${opencode_version}. Hace falta OpenCode 2.4.3 o superior."
+    fi
+  else
+    echo "OpenCode: no se pudo leer la versión. Hace falta OpenCode 2.4.3 o superior."
+  fi
+fi
+
 # Modelos de los agentes. Nunca para el script: si algo falla, se dice y se sigue.
 models_script="$(dirname "${BASH_SOURCE[0]}")/../../configure-models/scripts/configure-models.mjs"
 models=""
@@ -248,6 +305,14 @@ if [[ -f "$models_script" ]] && command -v node >/dev/null 2>&1; then
   models=$(node "$models_script" status 2>/dev/null) || models=""
 fi
 echo "Modelos: ${models:-no se pudo comprobar (falta Node o la skill configure-models)}"
+
+# Guardia del ciclo. Nunca para el script: el orquestador para el ciclo si no dice «activa».
+guard_script="$(dirname "${BASH_SOURCE[0]}")/../../cycle-guard/scripts/setup-cycle-guard.mjs"
+guard=""
+if [[ -f "$guard_script" ]] && command -v node >/dev/null 2>&1; then
+  guard=$(node "$guard_script" status 2>/dev/null) || guard=""
+fi
+echo "Guardia: ${guard:-falta (no se pudo comprobar: falta Node o la skill cycle-guard)}"
 
 if upstream=$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null); then
   counts=$(git rev-list --left-right --count "HEAD...${upstream}")

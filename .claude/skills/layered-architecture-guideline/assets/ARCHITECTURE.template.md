@@ -2,7 +2,9 @@
 
 Estas rutas son la única referencia válida para ubicar archivos. La plantilla se adapta al proyecto, nunca al revés.
 
-Si el proyecto no tiene `docs/ARCHITECTURE.md`, copia este fichero y rellena cada `Por decidir`. Si ya lo tiene, añade las secciones que falten; no sustituyas el fichero ni cambies las rutas que ya hay.
+Si el proyecto no tiene `docs/ARCHITECTURE.md`, copia este fichero y rellena cada `Por decidir`. Si ya lo tiene, no lo sustituyas ni cambies las rutas que ya hay.
+
+Este fichero recoge decisiones estables y transversales del proyecto. Se escribe al crearlo y después solo cambia la parte afectada cuando una tarea cambia una de estas decisiones. Los detalles de cada tarea (nombres de operaciones, ficheros que toca, pasos de implementación) van en el plan de su issue.
 
 ## Mapa de capas
 
@@ -21,6 +23,8 @@ Si el proyecto tiene varias partes (por ejemplo backend y frontend), repite esta
 
 ## Módulos
 
+Si el proyecto no tiene módulos (organización solo por capa), elimina esta sección completa, con su título.
+
 - Cómo se reconoce un módulo: Por decidir
 - API pública: Por decidir
 
@@ -32,16 +36,22 @@ Si el proyecto tiene varias partes (por ejemplo backend y frontend), repite esta
 
 ## Intensidad y organización
 
-Una línea por módulo, ligera o completa según «Intensidad y variante».
+Una línea por módulo (una sola, del proyecto, si no hay módulos), ligera o completa según «Intensidad y variante».
 - Intensidad:
   - `<módulo>`: ligera | completa
-- Organización: Por decidir (por módulo y capa, o solo por capa)
+- Organización: Por decidir (solo por capa si hay un solo dominio, que es lo habitual en un proyecto nuevo; por módulo y capa si hay varios subdominios con poco en común; la petición, el mapa, el árbol y el framework mandan antes)
 - Nombres de archivo: Por decidir
 - Unidades por archivo: Por decidir
 
 ## Estilo de los casos de uso
 
 Por decidir (clases o funciones fábrica). El estilo es único en todos los módulos (R-PAR-08).
+
+## Vocabulario de operaciones
+
+Casos de uso, métodos, rutas y clientes de API se nombran con verbos del negocio, sin nombres genéricos de CRUD ni verbos del protocolo cuando el negocio tiene un término propio (R-EST-09). El término de cada operación se toma de las que ya existen en el código; uno nuevo se fija en el plan de su tarea, no aquí (R-EST-10).
+
+- Verbo de lectura: Por decidir (si no se decide, `find`)
 
 ## Errores de dominio
 

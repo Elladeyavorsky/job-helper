@@ -1,13 +1,13 @@
 ---
 name: edit-pull-request
-description: "Edita el título o el cuerpo de una pull request que ya existe, conservando la línea Closes #N. La usa manage-pr cuando el encargo pide cambiarlos."
+description: "Edita el título o el cuerpo de una pull request que ya existe, conservando la línea Closes #N. La usa el orquestador cuando hay que cambiarlos."
 ---
 
 ### Herramienta: EDIT_PULL_REQUEST
 
-- **Descripción**: Úsala para cambiar el título o el cuerpo de una pull request que ya existe. Para crearla, usa `manage-pr-base`. Para enlazar la issue, usa `link-pr-to-issue`.
+- **Descripción**: Úsala para cambiar el título o el cuerpo de una pull request que ya existe. Para crearla, usa `manage-pr`. Para enlazar la issue, usa `link-pr-to-issue`.
 - **Forge**: Antes de llamar, `node "<carpeta de esta skill>/scripts/gitlab.mjs" forge` escribe `github` o `gitlab`. Con `github`, usa los comandos de esta skill con `gh.sh`. Con `gitlab`, los de «En GitLab».
-- **GitHub**: `bash "<carpeta de esta skill>/scripts/gh.sh" ARGUMENTOS`, desde la raíz del repositorio git. Lanza `gh` con el `GITHUB_TOKEN` del `.env` del proyecto. Usa siempre este script: así la acción queda a nombre de la cuenta del token.
+- **GitHub**: `bash "<carpeta de esta skill>/scripts/gh.sh" ARGUMENTOS`, desde la raíz del repositorio git. Lanza `gh` con el `FORGE_TOKEN` del `.env` del proyecto. Usa siempre este script: así la acción queda a nombre de la cuenta del token.
 - **Título**: `bash "<carpeta de esta skill>/scripts/gh.sh" pr edit N --title "[TITULO]"`.
 - **Cuerpo**: Antes de cambiarlo, léelo con `bash "<carpeta de esta skill>/scripts/gh.sh" pr view N --json body --jq .body` y escribe el cuerpo nuevo en un fichero temporal. Luego: `bash "<carpeta de esta skill>/scripts/gh.sh" pr edit N --body-file "[FICHERO]"`.
 
@@ -15,7 +15,7 @@ La carpeta de esta skill es la que contiene este `SKILL.md`: en opencode, Cursor
 
 #### En GitLab
 
-Abajo, `gitlab.mjs` es `node "<carpeta de esta skill>/scripts/gitlab.mjs"`, desde la raíz del repositorio git. Usa el `GITLAB_TOKEN` del `.env` del proyecto. La pull request es el merge request.
+Abajo, `gitlab.mjs` es `node "<carpeta de esta skill>/scripts/gitlab.mjs"`, desde la raíz del repositorio git. Usa el `FORGE_TOKEN` del `.env` del proyecto. La pull request es el merge request.
 
 - **Título**: `gitlab.mjs mr edit N --title "[TITULO]"`. El comando conserva el estado draft.
 - **Cuerpo**: Léelo en el campo `body` de `gitlab.mjs mr view N`, escribe el cuerpo nuevo en un fichero temporal y guárdalo con `gitlab.mjs mr edit N --body-file "[FICHERO]"`.

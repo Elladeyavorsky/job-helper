@@ -14,16 +14,17 @@ description: "Arquitectura en capas: invariantes, ubicación, nombres y separaci
 ## 2. Contexto y Alcance
 
 - **Cuándo actuar:** Crear un proyecto, añadir una funcionalidad, decidir capa, nombre o separación.
+- **Qué leer:** este fichero; `references/`, solo si lo cita una regla que aplica.
 - **Precedencia:** Petición de la persona > `docs/ARCHITECTURE.md` y `docs/STYLE.md` > framework > esta skill. Un INV solo se salta con excepción escrita en `docs/ARCHITECTURE.md`.
 
 Carpeta: opencode, Cursor y Codex `.agents/skills/layered-architecture-guideline`; Claude Code `${CLAUDE_SKILL_DIR}`.
 
 ## 3. Flujo de Trabajo (Paso a Paso)
 
-1. **Leer el mapa.** `docs/ARCHITECTURE.md` y `docs/STYLE.md`. Si falta el primero, créalo desde `<carpeta de esta skill>/assets/ARCHITECTURE.template.md` (infiere con `references/names-and-folders.md`). Si existe, completa las secciones que falten; no lo sustituyas. **R-AGT-01 (INV)**. El proyecto declara mapa y decisiones en `docs/ARCHITECTURE.md`. **R-EST-01 (INV)**.
+1. **Leer el mapa.** `docs/ARCHITECTURE.md` y `docs/STYLE.md`. Si falta el primero, créalo desde `<carpeta de esta skill>/assets/ARCHITECTURE.template.md` (infiere con `references/names-and-folders.md`). Si existe, no lo completes ni sustituyas: cambia solo si la tarea cambia una decisión estable. **R-AGT-01 (INV)**. El proyecto declara mapa y decisiones en `docs/ARCHITECTURE.md`. **R-EST-01 (INV)**.
 2. **Decidir la capa** con la tabla. El archivo nuevo va donde el mapa indica (**R-EST-07 (INV)**) e imita la forma de los vecinos, no sus incumplimientos (**R-AGT-03 (DEF)**). No reorganices lo existente ni crees una estructura paralela, salvo petición explícita (**R-AGT-02 (INV)**, **R-EST-04 (INV)**).
 3. **Frameworks.** Protocolo de la sección 4 (**R-AGT-07 (INV)**, **R-EST-08 (INV)**).
-4. **Implementar** de dentro hacia fuera: dominio, aplicación, infraestructura, presentación, raíz de composición. Detalle: `references/flow-and-validation.md`, `references/errors.md` y `references/tests.md`. No añadas librerías que el proyecto ya cubre (**R-AGT-04 (DEF)**). Si la petición obliga a incumplir un DEBE, señálalo y propone una alternativa (**R-AGT-05 (INV)**).
+4. **Implementar** de dentro hacia fuera: dominio, aplicación, infraestructura, presentación, raíz de composición. Detalle: `references/names-and-folders.md`, `references/flow-and-validation.md`, `references/errors.md` y `references/tests.md`. No añadas librerías que el proyecto ya cubre (**R-AGT-04 (DEF)**). Si la petición obliga a incumplir un DEBE, señálalo y propone una alternativa (**R-AGT-05 (INV)**).
 5. **Comprobar** con la checklist. Al revisar, cita las reglas por ID (**R-AGT-06 (CONV)**). Fronteras: el `Comando` del mapa.
 
 ## 4. Reglas
@@ -40,7 +41,7 @@ Carpeta: opencode, Cursor y Codex `.agents/skills/layered-architecture-guideline
 8. Las dependencias concretas se crean solo en la raíz de composición (**R-FLU-08 (INV)**).
 9. El protocolo se queda en la presentación (**R-PRE-05 (INV)**). El dominio no lo conoce (**R-ERR-10 (INV)**).
 10. Todo fallo de negocio es un error de dominio del catálogo, con categoría y código estables (**R-ERR-01 (INV)**). La infraestructura traduce los fallos del almacén a esos mismos códigos y el resto sale como error técnico (**R-INF-03 (INV)**). El proyecto declara una única forma de entregarlos; si no hay nada, la natural del lenguaje (**R-ERR-05 (INV)**).
-11. Mínimos de seguridad en toda la arquitectura: toda traducción conserva la causa (**R-ERR-03 (INV)**); nada interno llega al cliente (**R-ERR-12 (INV)**); ni los detalles de un error ni los logs llevan secretos (**R-ERR-04 (INV)**, **R-ERR-16 (INV)**); ningún fallo se silencia (**R-ERR-09 (INV)**). El resto del manejo de errores fuera del dominio lo decide el proyecto.
+11. Mínimos de seguridad en toda la arquitectura: toda traducción conserva la causa (**R-ERR-03 (INV)**); nada interno llega al cliente (**R-ERR-12 (INV)**); ni los detalles de un error ni los logs llevan secretos (**R-ERR-04 (INV)**, **R-ERR-16 (INV)**); ningún fallo se silencia (**R-ERR-09 (INV)**). El resto lo decide el proyecto.
 12. Shared no tiene negocio (**R-SHR-02 (INV)**) ni importa de otras capas (**R-SHR-01 (INV)**).
 
 ### Capas y dónde va cada cosa
@@ -65,7 +66,7 @@ La raíz crea y conecta; no es una capa.
 | Platform | No | Sí, puertos | No | No | Sí | — |
 | Raíz de composición | Sí | Sí | Sí | Sí | Sí | Sí |
 
-¿En qué capa va esto? La primera afirmativa decide. El mapa da la ruta.
+¿En qué capa va esto? La primera afirmativa decide.
 
 1. Recibe el exterior o produce la salida del cliente → Presentación
 2. Habla con algo externo para leer o escribir → Infraestructura
@@ -76,7 +77,7 @@ La raíz crea y conecta; no es una capa.
 
 ### Intensidad y variante
 
-La skill se aplica a cualquier proyecto. La variante se elige por lo que hace el código, por módulo:
+La variante se elige por lo que hace el código, por módulo:
 
 - **Ligera:** CRUD sencillo, sin reglas de negocio (recibir, validar la forma, guardar y leer). Sin capa de dominio propia. Validar tipos, formatos u obligatorios es forma, no negocio.
 - **Completa:** en cuanto hay una regla de negocio, es decir, una comprobación que solo tiene sentido si se conoce el negocio («una sesión no se cierra antes de empezar»).
@@ -86,8 +87,6 @@ La skill se aplica a cualquier proyecto. La variante se elige por lo que hace el
 Ligera: presentación, servicios (aplicación + dominio) e infraestructura; repositorios opcionales; datos y funciones; transferencias solo en la frontera exterior. Completa: las cuatro capas; repositorios obligatorios; entidades y value objects; transferencias en todas las fronteras.
 
 La ligera separa presentación e infraestructura y aplica las reglas de errores INV (**R-GEN-05 (INV)**). En la completa, el dominio define las interfaces de repositorio de sus agregados (**R-DOM-05 (DEF)**). Proyecto nuevo: variante invertida. La clásica se documenta en el mapa (**R-GEN-03 (DEF)**). Consultas de solo lectura: transferencias sin entidades; las escrituras no (**R-FLU-07 (DEF)**). Única excepción a **R-GEN-01**.
-
-Señales: reenvíos, un campo en seis archivos, entidades sin comportamiento, saltar capas.
 
 ### Frameworks
 
@@ -100,6 +99,7 @@ Casos: `references/frameworks.md`.
 ### Checklist final
 
 - Archivo nuevo en capa y ruta del mapa (**R-EST-07**, **R-AGT-03**).
+- Operaciones con nombre de intención y términos del código (**R-EST-09**, **R-EST-10**, **R-DOM-06**, **R-INF-05**, **R-PRE-06**).
 - Nada reorganizado sin petición (**R-EST-04**, **R-AGT-02**).
 - Archivos que impone el framework, delgados (**R-EST-08**).
 - Imports según la matriz; sin ciclos ni internos de otros módulos; sin llamadas entre unidades de una misma capa (**R-FLU-02**, **R-GEN-04**, **R-EST-02**, **R-DOM-01**, **R-PRE-04**, **R-SHR-01**, **R-GEN-06**).
@@ -117,7 +117,7 @@ Casos: `references/frameworks.md`.
 
 ## 5. Manejo de Errores y Excepciones
 
-- Sin mapa, créalo; si existe, completa. Hueco: framework o fronteras.
+- Sin mapa, créalo. Hueco: framework o fronteras.
 - Framework que fusiona capas: ligera y excepción en el mapa.
 - Sin herramienta de fronteras: «fronteras no comprobadas».
 - Un DEBERÍA desviado, en el mapa.
