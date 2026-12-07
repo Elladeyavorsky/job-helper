@@ -81,5 +81,6 @@ unmatched_ignore_imports_alerting = "none"
 dev = [
     "import-linter>=2.17",
     "pytest>=9.2.0",
+    "pyyaml>=6.0.4",
     "ruff>=0.17.6",
 ]

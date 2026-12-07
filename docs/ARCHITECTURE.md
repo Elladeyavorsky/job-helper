@@ -18,7 +18,7 @@ job-helper es un único paquete Python, `job_helper`, gestionado con uv. Aplicac
 | Shared | — | No existe | Se crea en `src/job_helper/shared/` cuando una pieza genérica la necesite. |
 | Platform | — | No aplica | |
 | Raíz de composición | `src/job_helper/composition.py` | Módulo sin lógica | Único sitio autorizado a crear y conectar las dependencias concretas. |
-| Pruebas | `tests/` | Existente, con `test_package_imports.py` | Árbol paralelo al paquete (R-TST-05). |
+| Pruebas | `tests/` | Existente, con `test_package_imports.py` y `test_config_templates.py` | Árbol paralelo al paquete (R-TST-05). |
 
 ## Módulos
 
