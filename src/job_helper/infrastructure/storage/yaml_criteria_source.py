@@ -22,6 +22,7 @@ from job_helper.domain import (
     fail,
 )
 from job_helper.infrastructure.storage.criteria_schema import CriteriaSchema
+from job_helper.infrastructure.storage.yaml_keys import field_path, repeated_key
 
 # Tipos de error de Pydantic con razón propia; los demás son `invalid`.
 # `invalid_key` es una clave que no es texto, así que también sobra.
@@ -30,10 +31,6 @@ _REASONS = {
     "extra_forbidden": "unexpected",
     "invalid_key": "unexpected",
 }
-_MERGE_TAG = "tag:yaml.org,2002:merge"
-
-# Nodo por recorrer: el nodo, su posición y si su clave repite otra del mismo mapa.
-type _Entry = tuple[yaml.Node, tuple[int | str, ...], bool]
 
 
 class YamlCriteriaSource(CriteriaSource):
@@ -80,7 +77,7 @@ class YamlCriteriaSource(CriteriaSource):
             fail(
                 "criteria",
                 _REASONS.get(first["type"], "invalid"),
-                field=_field_path(location),
+                field=field_path(location),
                 source=str(self._path),
                 cause=error,
             )
@@ -89,11 +86,11 @@ class YamlCriteriaSource(CriteriaSource):
         """Rechaza una clave repetida, que `safe_load` resuelve con el último valor."""
         source = str(self._path)
         try:
-            location = _repeated_key(yaml.compose(text, Loader=yaml.SafeLoader))
+            location = repeated_key(yaml.compose(text, Loader=yaml.SafeLoader))
         except Exception as error:  # noqa: BLE001 - se traduce, no se silencia
             fail("criteria", "malformed", source=source, cause=error)
         if location is not None:
-            fail("criteria", "unexpected", field=_field_path(location), source=source)
+            fail("criteria", "unexpected", field=field_path(location), source=source)
 
     def _to_criteria(self, schema: CriteriaSchema) -> Criteria:
         preferences = schema.preferences
@@ -136,57 +133,9 @@ class YamlCriteriaSource(CriteriaSource):
             raise error.located(source=str(self._path), prefix=prefix)
 
 
-def _repeated_key(root: yaml.Node) -> tuple[int | str, ...] | None:
-    """Posición de la primera clave, en el orden del fichero, que repite otra."""
-    pending: list[_Entry] = [(root, (), False)]
-    visited: set[int] = set()
-    while pending:
-        node, location, repeated = pending.pop()
-        if repeated:
-            return location
-        # Un alias es el mismo nodo que su ancla: se recorre una sola vez.
-        if id(node) not in visited:
-            visited.add(id(node))
-            pending.extend(reversed(_children(node, location)))
-    return None
-
-
-def _children(node: yaml.Node, location: tuple[int | str, ...]) -> list[_Entry]:
-    """Hijos de un nodo, en el orden del fichero."""
-    if isinstance(node, yaml.SequenceNode):
-        return [
-            (item, (*location, index), False) for index, item in enumerate(node.value)
-        ]
-    if not isinstance(node, yaml.MappingNode):
-        return []
-    children: list[_Entry] = []
-    keys: set[tuple[str, str]] = set()
-    for key, value in node.value:
-        if key.tag == _MERGE_TAG:
-            # Lo fusionado pasa a este mapa: sus mapas se sitúan en la misma posición.
-            merged = value.value if isinstance(value, yaml.SequenceNode) else [value]
-            children.extend((item, location, False) for item in merged)
-        elif isinstance(key, yaml.ScalarNode):
-            identity = (key.tag, key.value)
-            children.append((value, (*location, key.value), identity in keys))
-            keys.add(identity)
-    return children
-
-
 def _values(section: BaseModel) -> dict[str, Any]:
     """Campos de una sección del esquema, con las listas como tuplas."""
     return {
         name: tuple(value) if isinstance(value, list) else value
         for name, value in section
     }
-
-
-def _field_path(location: tuple[int | str, ...]) -> str:
-    """Convierte la posición de Pydantic en una ruta como `searches[0].modality`."""
-    path = ""
-    for part in location:
-        if isinstance(part, int):
-            path += f"[{part}]"
-        else:
-            path += f".{part}" if path else part
-    return path

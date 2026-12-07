@@ -14,13 +14,17 @@ PostedWithin = Annotated[
 ModalityName = Annotated[Modality, Field(strict=False)]
 
 
+# Configuración común de los esquemas de los ficheros de la persona.
+SCHEMA_CONFIG = ConfigDict(
+    extra="forbid",
+    strict=True,
+    hide_input_in_errors=True,
+    allow_inf_nan=False,
+)
+
+
 class _Section(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        strict=True,
-        hide_input_in_errors=True,
-        allow_inf_nan=False,
-    )
+    model_config = SCHEMA_CONFIG
 
 
 class SearchSchema(_Section):

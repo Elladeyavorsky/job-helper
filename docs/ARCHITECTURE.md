@@ -2,31 +2,31 @@
 
 Estas rutas son la única referencia válida para ubicar archivos. La plantilla se adapta al proyecto, nunca al revés.
 
-job-helper es un único paquete Python, `job_helper`, gestionado con uv. El dominio tiene el perfil, los criterios, la oferta y el catálogo de errores; la aplicación, el caso de uso que comprueba el perfil y los criterios y sus dos puertos; la infraestructura de almacenamiento, los adaptadores que cargan `profile.md` y `criteria.yaml`. La presentación es la carpeta `notebooks/`, fuera del paquete, que solo contiene `.gitkeep`. La columna «Estado» distingue lo que existe en el repositorio de lo previsto.
+job-helper es un único paquete Python, `job_helper`, gestionado con uv. El dominio tiene el perfil, los criterios, la oferta, la selección de ofertas y el catálogo de errores; la aplicación, el caso de uso que comprueba el perfil y los criterios, el que selecciona las ofertas y sus tres puertos; la infraestructura de almacenamiento, los adaptadores que cargan `profile.md`, `criteria.yaml` y `offers.yaml`. La presentación es la carpeta `notebooks/`, fuera del paquete, que solo contiene `.gitkeep`. La columna «Estado» distingue lo que existe en el repositorio de lo previsto.
 
 ## Mapa de capas
 
 | Rol | Ruta o glob | Estado | Notas |
 | --- | --- | --- | --- |
 | Presentación | `notebooks/*.ipynb` | Carpeta existente, solo con `.gitkeep` | Interfaz de la persona. Fuera del paquete. |
-| Aplicación | `src/job_helper/application/` | Paquete con el caso de uso `CheckProfileAndCriteria` y los puertos `ProfileSource` y `CriteriaSource` | Casos de uso y puertos de salida que la infraestructura implementa. |
-| Dominio | `src/job_helper/domain/` | Paquete con `Profile`, `Criteria`, `Offer`, `Modality` y los errores de dominio | Conceptos y reglas de negocio, sin entrada/salida ni frameworks. |
+| Aplicación | `src/job_helper/application/` | Paquete con los casos de uso `CheckProfileAndCriteria` y `SelectOffers` y los puertos `ProfileSource`, `CriteriaSource` y `OfferSource` | Casos de uso y puertos de salida que la infraestructura implementa. |
+| Dominio | `src/job_helper/domain/` | Paquete con `Profile`, `Criteria`, `Offer`, `Modality`, la selección de ofertas (`select_offers`) y los errores de dominio | Conceptos y reglas de negocio, sin entrada/salida ni frameworks. |
 | Infraestructura | `src/job_helper/infrastructure/` | Paquete con tres adaptadores; solo `storage/` tiene código | Un subpaquete por adaptador, independientes entre sí. |
 | Infraestructura: navegador | `src/job_helper/infrastructure/browser/` | Paquete vacío | Único sitio autorizado a importar Playwright (contrato 4). |
 | Infraestructura: IA | `src/job_helper/infrastructure/ai/` | Paquete vacío | Único sitio autorizado a importar LangChain y LangGraph (contrato 3). |
-| Infraestructura: almacenamiento | `src/job_helper/infrastructure/storage/` | Paquete con `MarkdownProfileSource`, `YamlCriteriaSource` y el esquema Pydantic de los criterios | Carga `profile.md` y `criteria.yaml` y traduce sus fallos a errores de dominio. Previsto: guardará en `data/` y `output/`, carpetas que aún no existen y que `.gitignore` deja fuera de git. |
+| Infraestructura: almacenamiento | `src/job_helper/infrastructure/storage/` | Paquete con `MarkdownProfileSource`, `YamlCriteriaSource`, `YamlOfferSource` y los esquemas Pydantic de los criterios y de las ofertas | Carga `profile.md`, `criteria.yaml` y `offers.yaml` y traduce sus fallos a errores de dominio. Previsto: guardará en `data/` y `output/`, carpetas que aún no existen y que `.gitignore` deja fuera de git. |
 | Shared | — | No existe | Se crea en `src/job_helper/shared/` cuando una pieza genérica la necesite. |
 | Platform | — | No aplica | |
-| Raíz de composición | `src/job_helper/composition.py` | Módulo con `build_check_profile_and_criteria` y las rutas por defecto de los ficheros de la persona | Único sitio autorizado a crear y conectar las dependencias concretas. |
+| Raíz de composición | `src/job_helper/composition.py` | Módulo con `build_check_profile_and_criteria`, `build_select_offers` y las rutas por defecto de los ficheros de la persona | Único sitio autorizado a crear y conectar las dependencias concretas. |
 | Pruebas | `tests/` | Existente, con `domain/`, `application/` e `infrastructure/storage/`, y en la raíz `test_package_imports.py`, `test_config_templates.py`, `test_composition.py` y `test_dependencies.py` | Árbol paralelo al paquete (R-TST-05). |
 
 ## Módulos
 
 - Cómo se reconoce un módulo: el proyecto tiene un solo módulo, el paquete `job_helper`, organizado por capa.
 - API pública: lo que exporta el `__init__.py` de cada capa.
-  - `job_helper.domain`: `Profile`, `Criteria` y sus partes, `Offer`, `Modality`, `DomainError`, `Kind`, `domain_error` y `fail`.
-  - `job_helper.application`: `CheckProfileAndCriteria`, `ProfileAndCriteriaCheck`, `ProfileSource`, `CriteriaSource` y `DomainError`, reexportado para que la presentación lo reciba de la aplicación (R-PRE-04).
-  - `job_helper.infrastructure.storage`: `MarkdownProfileSource` y `YamlCriteriaSource`.
+  - `job_helper.domain`: `Profile`, `Criteria` y sus partes, `Offer`, `Modality`, `select_offers`, `OfferSelection`, `RejectedOffer`, `Rejection`, `RejectionReason`, `DomainError`, `Kind`, `domain_error` y `fail`.
+  - `job_helper.application`: `CheckProfileAndCriteria`, `ProfileAndCriteriaCheck`, `SelectOffers`, `SelectedOffers`, `OfferSummary`, `RejectionSummary`, `ProfileSource`, `CriteriaSource`, `OfferSource` y `DomainError`, reexportado para que la presentación lo reciba de la aplicación (R-PRE-04).
+  - `job_helper.infrastructure.storage`: `MarkdownProfileSource`, `YamlCriteriaSource` y `YamlOfferSource`.
 
 ## Framework
 

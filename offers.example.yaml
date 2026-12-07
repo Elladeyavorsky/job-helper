@@ -1,0 +1,43 @@
+# Ofertas de ejemplo. Todos los datos son inventados.
+# El fichero es una lista; cada elemento es una oferta. Una clave opcional se
+# puede omitir o dejar en null: la exclusión que la necesita no descarta la oferta.
+
+# Oferta con todas las claves.
+  # Obligatoria. Identificador de la oferta.
+- offer_id: ejemplo-001
+  # Obligatoria. Dirección de la oferta.
+  url: https://empleo.example.com/ofertas/ejemplo-001
+  # Obligatoria. Título del puesto.
+  title: Backend Developer
+  # Obligatoria. Nombre de la empresa.
+  company: Aulas Inventadas
+  # Obligatoria. Texto de la oferta; puede estar vacío ("").
+  description: >-
+    Buscamos una persona para desarrollar la API de nuestra plataforma de cursos,
+    dentro de un equipo pequeño de producto.
+  # Opcional. Lugar del puesto.
+  location: Villaejemplo
+  # Opcional. remote (remoto), hybrid (híbrido) u onsite (presencial).
+  modality: hybrid
+  # Opcional. Nivel de experiencia.
+  seniority: junior
+  # Opcional. Salario mínimo publicado, en euros brutos al año.
+  salary_min: 32000
+  # Opcional. Salario máximo publicado; no puede ser menor que salary_min.
+  salary_max: 38000
+  # Opcional. Tipo de contrato.
+  contract_type: indefinido
+  # Opcional. Sector de la empresa.
+  sector: educación
+  # Opcional. Idiomas que la oferta exige, no los que solo valora. Escribe solo el
+  # nombre del idioma, como en accepted_languages de los criterios, sin nivel.
+  required_languages:
+    - español
+    - inglés
+
+# Oferta solo con las claves obligatorias.
+- offer_id: ejemplo-002
+  url: https://empleo.example.com/ofertas/ejemplo-002
+  title: Desarrollador Python
+  company: Salud Imaginaria
+  description: Mantenimiento y mejora de una aplicación de citas médicas.
