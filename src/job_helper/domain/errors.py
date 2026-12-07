@@ -38,7 +38,14 @@ _CATALOG = {
         "total",
         "budget",
     ),
-    "offer": ("invalid", "order"),
+    "offer": (
+        "not_found",
+        "malformed",
+        "missing",
+        "unexpected",
+        "invalid",
+        "order",
+    ),
 }
 
 

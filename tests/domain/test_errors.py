@@ -18,6 +18,10 @@ CODES = [
     ("criteria", "order", Kind.VALIDATION),
     ("criteria", "total", Kind.VALIDATION),
     ("criteria", "budget", Kind.VALIDATION),
+    ("offer", "not_found", Kind.NOT_FOUND),
+    ("offer", "malformed", Kind.VALIDATION),
+    ("offer", "missing", Kind.VALIDATION),
+    ("offer", "unexpected", Kind.VALIDATION),
     ("offer", "invalid", Kind.VALIDATION),
     ("offer", "order", Kind.VALIDATION),
 ]
@@ -75,9 +79,7 @@ def test_fail_raises_the_catalog_error() -> None:
     assert raised.value.field == "title"
 
 
-@pytest.mark.parametrize(
-    ("label", "reason"), [("offer", "missing"), ("otra", "invalid")]
-)
+@pytest.mark.parametrize(("label", "reason"), [("offer", "empty"), ("otra", "invalid")])
 def test_code_outside_the_catalog_is_rejected(label: str, reason: str) -> None:
     with pytest.raises(ValueError):
         domain_error(label, reason)

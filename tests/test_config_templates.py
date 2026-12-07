@@ -1,4 +1,4 @@
-"""Las plantillas del perfil y de los criterios, y lo que git ignora o versiona.
+"""Las plantillas del perfil, los criterios y las ofertas, y lo que git ignora o versiona.
 
 Los ficheros reales de la persona no se abren: a git solo se le pasan sus nombres.
 """
@@ -228,13 +228,38 @@ def test_criteria_example_searches_fit_limit() -> None:
     assert pairs <= criteria["limits"]["max_searches"]
 
 
+def test_offers_example_has_keys() -> None:
+    # Escenario 18
+    text = (REPOSITORY_ROOT / "offers.example.yaml").read_text(encoding="utf-8")
+    offers = yaml.safe_load(text)
+    required = {"offer_id", "url", "title", "company", "description"}
+    every_key = required | {
+        "location",
+        "modality",
+        "seniority",
+        "salary_min",
+        "salary_max",
+        "contract_type",
+        "sector",
+        "required_languages",
+    }
+
+    assert isinstance(offers, list)
+    for position, offer in enumerate(offers):
+        assert isinstance(offer, dict), f"[{position}] no es un mapa"
+        assert required <= set(offer) <= every_key, f"[{position}]: {set(offer)}"
+    assert any(set(offer) == every_key for offer in offers)
+    assert any(set(offer) == required for offer in offers)
+
+
 def test_git_ignores_real_files() -> None:
-    for name in ("profile.md", "criteria.yaml"):
+    for name in ("profile.md", "criteria.yaml", "offers.yaml"):
         source = _ignore_source(name)
         assert source == ".gitignore", f"{name}: origen de la regla {source}"
 
 
 def test_git_does_not_ignore_templates() -> None:
     # --no-index evalúa las reglas aunque la plantilla ya esté versionada.
-    for name in ("profile.example.md", "criteria.example.yaml"):
+    templates = ("profile.example.md", "criteria.example.yaml", "offers.example.yaml")
+    for name in templates:
         assert _check_ignore(name, "--no-index") == 1, f"git ignora {name}"

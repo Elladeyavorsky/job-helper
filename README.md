@@ -1,19 +1,19 @@
 # job-helper
 
-job-helper es una ayuda personal para la búsqueda de empleo. Hoy carga y valida el perfil y los criterios de la persona. El paquete Python `job_helper` tiene tres capas: dominio, aplicación e infraestructura. La presentación es la carpeta `notebooks/`, fuera del paquete y sin notebooks. Completan la base las plantillas del perfil y de los criterios, los tests, el linter y la verificación de fronteras entre capas.
+job-helper es una ayuda personal para la búsqueda de empleo. Hoy carga y valida el perfil y los criterios de la persona, y separa las ofertas de un fichero local en aceptadas y descartadas: descarta las que no cumplen los criterios y las duplicadas. El paquete Python `job_helper` tiene tres capas: dominio, aplicación e infraestructura. La presentación es la carpeta `notebooks/`, fuera del paquete y sin notebooks. Completan la base las plantillas del perfil, de los criterios y de las ofertas, los tests, el linter y la verificación de fronteras entre capas.
 
 ## Estado
 
 Existe:
 
 - El proyecto uv con Python 3.13 y `uv.lock` versionado.
-- El dominio, con los modelos del perfil (`Profile`), los criterios (`Criteria`) y la oferta (`Offer`), la modalidad (`remote`, `hybrid` u `onsite`) y el catálogo de errores. Los criterios y la oferta comprueban sus reglas al crearse.
-- La aplicación, con el caso de uso `CheckProfileAndCriteria` y sus dos puertos, `ProfileSource` y `CriteriaSource`.
-- El adaptador `storage/`, que carga `profile.md` y `criteria.yaml` y los valida. Los adaptadores `browser/` y `ai/` siguen vacíos.
-- La raíz de composición `composition.py`, que crea el caso de uso con los dos cargadores. Ver [Comprobar el perfil y los criterios](#comprobar-el-perfil-y-los-criterios).
+- El dominio, con los modelos del perfil (`Profile`), los criterios (`Criteria`) y la oferta (`Offer`), la modalidad (`remote`, `hybrid` u `onsite`), la selección de ofertas (`select_offers`) con sus motivos de descarte y el catálogo de errores. Los criterios y la oferta comprueban sus reglas al crearse.
+- La aplicación, con los casos de uso `CheckProfileAndCriteria` y `SelectOffers` y sus tres puertos, `ProfileSource`, `CriteriaSource` y `OfferSource`.
+- El adaptador `storage/`, que carga `profile.md`, `criteria.yaml` y `offers.yaml` y los valida. Los adaptadores `browser/` y `ai/` siguen vacíos.
+- La raíz de composición `composition.py`, que crea cada caso de uso con sus cargadores. Ver [Comprobar el perfil y los criterios](#comprobar-el-perfil-y-los-criterios) y [Seleccionar las ofertas](#seleccionar-las-ofertas).
 - La carpeta `notebooks/` de la presentación, fuera del paquete y sin notebooks.
-- Las plantillas `profile.example.md` y `criteria.example.yaml`, con datos inventados. Ver [Perfil y criterios](#perfil-y-criterios).
-- Tests del dominio y del caso de uso, que construyen sus datos en memoria, y tests de los dos cargadores y de la raíz de composición, que usan las plantillas y copias modificadas en un directorio temporal. Ninguno lee los ficheros reales.
+- Las plantillas `profile.example.md`, `criteria.example.yaml` y `offers.example.yaml`, con datos inventados. Ver [Perfil y criterios](#perfil-y-criterios) y [Ofertas](#ofertas).
+- Tests del dominio y de los casos de uso, que construyen sus datos en memoria, y tests de los tres cargadores y de la raíz de composición, que usan las plantillas y copias modificadas en un directorio temporal. Ninguno lee los ficheros reales.
 - Tests que importan el paquete y sus capas, que comprueban la estructura de las plantillas y que git ignora los ficheros reales, y que comprueban las dependencias y los contratos de fronteras de `pyproject.toml`.
 - Los contratos de import-linter que protegen las fronteras entre capas y dejan PyYAML y Pydantic fuera del dominio y la aplicación.
 
@@ -97,6 +97,61 @@ La carga para en el primer error y lanza `DomainError`, que se importa de `job_h
 | `criteria.order` | El rango de salario deseado empieza por el valor mayor. |
 | `criteria.total` | Los pesos de la rúbrica no suman 100. |
 | `criteria.budget` | Las búsquedas planificadas superan `limits.max_searches`. |
+
+## Ofertas
+
+Las ofertas que job-helper selecciona están en `offers.yaml`, en la raíz del repositorio. El fichero se crea copiando la plantilla; la línea copia solo si no existe, así que no pisa una lista ya rellena:
+
+```sh
+[ -f offers.yaml ] || cp offers.example.yaml offers.yaml
+```
+
+`.gitignore` deja fuera `offers.yaml`; `offers.example.yaml` se versiona. La plantilla trae ofertas inventadas, una con todas las claves y otra solo con las obligatorias, que pasan las exclusiones de `criteria.example.yaml`. Sus comentarios explican cada clave.
+
+El fichero es un YAML cuya raíz es una lista, que puede estar vacía. Cada elemento es una oferta, un mapa con estas claves:
+
+- Obligatorias: `offer_id`, `url`, `title` y `company`, textos no vacíos, y `description`, un texto que puede estar vacío.
+- Opcionales: `location`, `modality` (`remote`, `hybrid` u `onsite`), `seniority`, `salary_min` y `salary_max` (números no negativos sin separador de millares, como `32000` y no `32.000`, que YAML lee como 32.0; con `salary_min` no mayor que `salary_max`), `contract_type`, `sector` y `required_languages` (lista de textos). Una clave opcional puede faltar o valer `null`.
+
+### Seleccionar las ofertas
+
+`build_select_offers` crea el caso de uso que carga los criterios y después las ofertas, y las separa en aceptadas y descartadas. Sin argumentos usa `offers.yaml` y `criteria.yaml` de la raíz del repositorio; `offers_path` y `criteria_path` aceptan otras rutas:
+
+```sh
+uv run python -c "from job_helper.composition import build_select_offers; print(build_select_offers().execute())"
+```
+
+Devuelve las ofertas aceptadas y, aparte, las descartadas, las dos en el orden del fichero. Cada oferta se identifica por `offer_id`, `url`, `title` y `company`. Cada descartada lleva todos los motivos que le aplican, cada uno con su código y su detalle: primero `duplicate` y después las exclusiones en el orden de la tabla. Hay un motivo por cada término o idioma que coincide, en el orden de los criterios o de la oferta.
+
+| Motivo | Descarta la oferta si | Detalle |
+| --- | --- | --- |
+| `duplicate` | Repite una oferta anterior del fichero. | El `offer_id` de la primera oferta anterior con la que coincide, aunque esa también esté descartada. |
+| `seniority` | `seniority` contiene un término de `exclusions.seniority`. | El término, tal como está en los criterios. |
+| `modality` | Su modalidad está en `exclusions.modalities`. | La modalidad. |
+| `hybrid_location` | `exclusions.hybrid_outside_preferred_locations` es `true`, la oferta es híbrida y su `location` no contiene ninguna ciudad de `preferences.hybrid_locations`. | Ninguno. |
+| `salary` | `exclusions.salary_below_minimum` es `true` y `salary_max` es menor que `preferences.salary.minimum`. | Ninguno. |
+| `title_word` | `title` contiene un término de `exclusions.title_words`. | El término, tal como está en los criterios. |
+| `description_word` | `description` contiene un término de `exclusions.description_words`. | El término, tal como está en los criterios. |
+| `sector` | `sector` contiene un término de `exclusions.sectors`. | El término, tal como está en los criterios. |
+| `contract_type` | `contract_type` contiene un término de `exclusions.contract_types`. | El término, tal como está en los criterios. |
+| `language` | Un idioma de `required_languages` no es igual a ninguno de `accepted_languages`. | El idioma, tal como está en la oferta. |
+
+Si falta el dato que una exclusión necesita, esa exclusión no descarta la oferta: `seniority`, `modality`, `sector` o `contract_type` sin valor, oferta híbrida sin `location`, `salary_max` sin valor (aunque haya `salary_min`) o `required_languages` vacía. Una lista de exclusión vacía no descarta nada. Con la exclusión de híbridas activa y `preferences.hybrid_locations` vacía, se descarta toda oferta híbrida con `location`.
+
+Las comparaciones de texto ignoran mayúsculas, acentos y espacios de más. Un texto contiene un término si el término aparece como palabra o frase completa, sin una letra, un dígito o un guion bajo pegados a ninguno de sus lados: vetar «Java» no descarta «JavaScript», vetar «director» descarta «Senior Director» y «C++» o «24/7» coinciden con la misma regla.
+
+Dos ofertas son la misma si coinciden en `offer_id`, en `url`, o a la vez en `title`, `company` y `location`; si a alguna de las dos le falta `location`, la última regla no se aplica. Se conserva la primera; cada repetición se descarta con `duplicate`, además de los motivos de exclusión que le apliquen.
+
+La carga de `offers.yaml` falla como la del perfil y los criterios: para en el primer error y lanza `DomainError` con `source` y `field`. Aquí `field` es la posición en la lista seguida de la clave, como `[2].salary_min`, o solo la posición, como `[2]`, si el elemento no es un mapa; en `offer.not_found` y `offer.malformed` está vacío. El texto del error no copia los valores de las ofertas; la clave que sobra o se repite sí aparece en `field`. Los errores de `criteria.yaml` son los de la tabla anterior.
+
+| Código | Cuándo |
+| --- | --- |
+| `offer.not_found` | El fichero no existe o es una carpeta. |
+| `offer.malformed` | El fichero no se puede leer como UTF-8, no es YAML, está vacío o su raíz no es una lista. |
+| `offer.missing` | Falta una clave obligatoria. |
+| `offer.unexpected` | Sobra o se repite una clave. |
+| `offer.invalid` | Un valor no tiene el tipo esperado, un texto distinto de `description` está vacío, un salario es negativo o un elemento no es un mapa. |
+| `offer.order` | `salary_min` es mayor que `salary_max`. |
 
 ## Límites del uso de LinkedIn
 
