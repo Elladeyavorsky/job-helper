@@ -1,0 +1,51 @@
+---
+name: report-feedback
+description: "Lee trazas de Langfuse local, genera un borrador de feedback enmascarado (sin transcripción completa), busca issues abiertas parecidas con etiqueta feedback en venturars/delivery-workflow y abre issues/new en el navegador. Úsala cuando la persona quiera reportar un fallo o mejora del paquete con evidencia del ciclo; exige Langfuse local arriba."
+---
+
+### Herramienta: REPORT_FEEDBACK
+
+- **Descripción**: Úsala para abrir feedback hacia `venturars/delivery-workflow` a partir de una traza local. Hace esto:
+  - Comprueba que Langfuse local responde con las claves `LANGFUSE_*` del `.env`.
+  - Lee la traza (la más reciente o `--trace-id`) y arma un borrador estructurado: qué se esperaba, qué pasó, subagente, ronda, versión del paquete, herramienta y modelo. Sin transcripción completa del chat.
+  - Enmascara secretos detectables y valores del `.env`.
+  - Busca issues abiertas con etiqueta `feedback` en `venturars/delivery-workflow` y lista las parecidas para reutilizar o comentar.
+  - Abre en el navegador `https://github.com/venturars/delivery-workflow/issues/new?title=&body=` (y `labels=feedback`). Si el cuerpo supera ~8KB en la URL, lo acorta y avisa.
+
+  Sin Langfuse arriba, el script falla con mensaje claro y no inventa el borrador. No crea la issue por API con el token del consumidor.
+- **Comando de Terminal**: `node "<carpeta de esta skill>/scripts/report-feedback.mjs" ORDEN [OPCIONES]`, desde la raíz del repositorio.
+
+La carpeta de esta skill es la que contiene este `SKILL.md`: en opencode, Cursor y Codex, `.agents/skills/report-feedback`; en Claude Code, `${CLAUDE_SKILL_DIR}`. Requiere Node 24+, Langfuse local (`setup-langfuse apply`) y `gh` para la búsqueda de issues parecidas.
+
+#### Especificación de Argumentos
+
+1. **Orden** _(Obligatorio)_:
+   - `draft`: genera el borrador, busca issues parecidas y abre la URL (salvo `--no-open`).
+   - `ensure-label`: crea la etiqueta `feedback` en el repositorio destino si falta (mantenimiento de este repo).
+2. **`--expected TEXTO`** _(recomendado con `draft`)_: qué se esperaba.
+3. **`--happened TEXTO`** _(recomendado con `draft`)_: qué pasó.
+4. **`--trace-id ID`** _(Opcional)_: traza concreta; sin ella usa la más reciente del listado.
+5. **`--title TEXTO`** _(Opcional)_: título en inglés; si falta, el script propone uno corto.
+6. **`--limit N`** _(Opcional)_: cuántas trazas listar (por defecto 20).
+7. **`--no-open`** _(Opcional)_: no abre el navegador; solo devuelve la URL en el JSON.
+8. **`--root RUTA`** _(Opcional)_: raíz del proyecto; por defecto la del repositorio git.
+9. **`--repo OWNER/NAME`** _(Opcional, solo `ensure-label`)_: por defecto `venturars/delivery-workflow`.
+
+#### Etiqueta y plantilla
+
+- Plantilla de issue: `.github/ISSUE_TEMPLATE/feedback.yml` en este repositorio.
+- Etiqueta `feedback`: `node …/report-feedback.mjs ensure-label` o `bash "<carpeta de esta skill>/scripts/ensure-feedback-label.sh" [OWNER/NAME]`.
+
+#### Reglas de Invocación Críticas
+
+- **Tú hablas, el script no**: El script nunca pregunta. Pregunta a la persona qué se esperaba y qué pasó, y pásalo con `--expected` y `--happened`.
+- **Flujo**:
+  1. Confirma que hubo monitoreo (`setup-langfuse`) y que hay trazas útiles.
+  2. Pregunta qué se esperaba y qué pasó (texto corto; sin pegar el chat completo).
+  3. Lanza `draft` con esos textos. Si hay `--trace-id` claro, úsalo.
+  4. Muestra el borrador del JSON (`draft.body`) y la lista `similarIssues`. Si hay parecidas, ofrece reutilizar o comentar en una existente antes de abrir otra.
+  5. Si `truncated` es true, avisa del recorte por límite de URL (~8KB) y pide completar el formulario en el navegador.
+  6. Si el script ya abrió el navegador (`opened`), no lo vuelvas a abrir a mano salvo que falle.
+- **CB-07**: Si Langfuse no está arriba o faltan `LANGFUSE_*`, comunica el error del script y para. No inventes el borrador.
+- **Secretos**: el borrador ya va enmascarado; no pegues tokens ni el `.env` en el chat ni en la issue.
+- **Procesamiento de respuestas**: El script escribe JSON por stdout, claves en inglés, textos para la persona en español. Si el código de salida no es 0, lee el error y comunícalo.

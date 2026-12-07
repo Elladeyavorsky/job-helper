@@ -9,7 +9,7 @@
 
 ### Diseño técnico
 
-<!-- Funciones a crear, firmas, tipos o cambios en los contratos que ya usa el proyecto. -->
+<!-- Funciones a crear, firmas, tipos o cambios en los contratos que ya usa el proyecto. Las operaciones nuevas, con los términos del negocio que ya usa el código. -->
 
 ### Estrategia de testing
 
@@ -60,3 +60,12 @@
 ### Estilo
 
 <!-- Las reglas de docs/STYLE.md que este cambio toca, y el linter o formateador del proyecto. Si no hay, «No aplica». -->
+
+### Ronda 1
+
+<!--
+  Si el cambio tiene más de una ronda de código, detalla cada ronda bajo «### Ronda N» (de 1 a 9).
+  issue-spec read --round N filtra por audiencia: code-developer (análisis, diseño y su ronda),
+  code-tester (además estrategia y traducción a tests), cierre (análisis, diseño y comprobación de concepto).
+  --task TASK-NN infiere la audiencia del agente de la task; --audience la fija explícitamente.
+-->

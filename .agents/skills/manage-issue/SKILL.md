@@ -6,7 +6,7 @@ description: "Crea la issue en el forge del proyecto con la plantilla de su tipo
 ### Herramienta: MANAGE_ISSUE
 
 - **Descripción**: Úsala para dejar la tarea escrita en el forge del proyecto. La rama y la pull request las abren `manage-branch` y `manage-pr`.
-- **GitHub**: `bash "<carpeta de esta skill>/scripts/gh.sh" ARGUMENTOS`, desde la raíz del repositorio git. Lanza `gh` con el `GITHUB_TOKEN` del `.env` del proyecto. Usa siempre este script: así la issue queda a nombre de la cuenta del token.
+- **GitHub**: `bash "<carpeta de esta skill>/scripts/gh.sh" ARGUMENTOS`, desde la raíz del repositorio git. Lanza `gh` con el `FORGE_TOKEN` del `.env` del proyecto. Usa siempre este script: así la issue queda a nombre de la cuenta del token.
 - **Issue**: `bash "<carpeta de esta skill>/scripts/manage-issue.sh" "[TITULO]" "[FICHERO]" "[TIPO]"`, desde la raíz del repositorio git. Escribe antes el cuerpo en un fichero temporal. El script comprueba el título con `check-title.sh`, deja lista la etiqueta con `ensure-label.sh` y crea la issue asignada a `@me`, en ese orden. Si el título no pasa, no crea nada.
 
 La carpeta de esta skill es la que contiene este `SKILL.md`: en opencode, Cursor y Codex, `.agents/skills/manage-issue`; en Claude Code, `${CLAUDE_SKILL_DIR}`.
@@ -26,4 +26,4 @@ La carpeta de esta skill es la que contiene este `SKILL.md`: en opencode, Cursor
 - **Otros errores**: Si sale con 1 por el tipo o el cuerpo, o con 3 porque falta el token del `.env`, comunica el error. No se ha creado la issue.
 - **Sin spec**: Deja el cuerpo con la plantilla del tipo. `concept-developer` añade debajo `## Spec`, `## Plan` y `## Tasks`.
 - **Procesamiento de respuestas**: La última línea es la URL de la issue: el número es su última parte. Quédate con el número, el título, la URL y la etiqueta. Si el comando devuelve un error, comunícalo: el número no se supone.
-- **En GitLab**: El comando es el mismo. `manage-issue.sh` detecta el forge y crea la issue con `gitlab.mjs`, con el `GITLAB_TOKEN` del `.env`. GitLab ejecuta como comando una línea que empiece por uno de sus comandos, como `/close`: el script la rechaza, también dentro de un bloque de código. Pon un espacio delante de la barra.
+- **En GitLab**: El comando es el mismo. `manage-issue.sh` detecta el forge y crea la issue con `gitlab.mjs`, con el `FORGE_TOKEN` del `.env`. GitLab ejecuta como comando una línea que empiece por uno de sus comandos, como `/close`: el script la rechaza, también dentro de un bloque de código. Pon un espacio delante de la barra.

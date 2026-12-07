@@ -1,8 +1,8 @@
-> Extra de último recurso (v1.3). Primero: `SKILL.md` y `references/`. No abras este fichero de entrada.
+> Extra de último recurso (v1.4). Primero: `SKILL.md` y `references/`. No abras este fichero de entrada.
 
-# Arquitectura en capas · Guía (v1.3)
+# Arquitectura en capas · Guía (v1.4)
 
-90 reglas. Plantillas en las references; mapa en `ARCHITECTURE.template.md`.
+95 reglas. Plantillas en las references; mapa en `ARCHITECTURE.template.md`.
 
 **Núcleo (INV).** Cuatro capas, dependencias hacia dentro, dominio sin E/S, puertos, presentación sin negocio, mapeo, raíz de composición. Sin eso, no es esta skill.
 
@@ -130,6 +130,7 @@ Mal uso: reenvíos, un campo en seis archivos, entidades sin comportamiento, sal
 - **R-PRE-03 (DEF)** — Cada operación de presentación (endpoint, comando, acción de pantalla) DEBERÍA invocar exactamente un caso de uso.
 - **R-PRE-04 (INV)** — La presentación NO DEBE importar nada de infraestructura ni del dominio. Lo que necesita (DTO, tipo de error de dominio) lo recibe de la aplicación.
 - **R-PRE-05 (INV)** — Los detalles del protocolo (códigos HTTP, cabeceras, códigos de salida de CLI, navegación de UI) DEBEN quedarse en la presentación.
+- **R-PRE-06 (DEF)** — Una API HTTP DEBE tener una ruta por operación de negocio, con sustantivos del negocio y el método HTTP que corresponda (`POST /orders/{id}/lines`, `POST /orders/{id}/cancellation`). NO DEBE haber un `PATCH` ni un `PUT` genérico que haga operaciones distintas según los campos. El *handler* se llama como su caso de uso.
 
 **Aplicación**
 
@@ -147,6 +148,7 @@ Mal uso: reenvíos, un campo en seis archivos, entidades sin comportamiento, sal
 - **R-DOM-03 (CONV)** — Las entidades NO DEBEN exponer *setters* públicos. El estado cambia solo mediante métodos con nombre de negocio (`confirm()`, `addLine()`).
 - **R-DOM-04 (CONV)** — Los conceptos con reglas propias (dinero, email, cantidad, rango de fechas) DEBERÍAN modelarse como value objects en lugar de como primitivos.
 - **R-DOM-05 (DEF)** — En la variante completa, el dominio DEBE definir las interfaces de repositorio de sus agregados, expresadas en términos de dominio y no de tablas. En la ligera son opcionales (tabla 2.4).
+- **R-DOM-06 (DEF)** — Los métodos de repositorio DEBEN nombrar la pregunta (`findPendingOrdersOf`) o la operación del negocio. En la variante completa, el repositorio de un agregado PUEDE persistirlo con `save`, porque la intención va en el método de la entidad; en la ligera, la función de acceso a datos se llama como la operación. NO DEBEN exponer actualizaciones genéricas (`update(id, cambios)`) ni filtros arbitrarios (`findBy(filtro)`).
 
 **Infraestructura**
 
@@ -154,6 +156,7 @@ Mal uso: reenvíos, un campo en seis archivos, entidades sin comportamiento, sal
 - **R-INF-02 (INV)** — Los modelos de persistencia (filas, entidades ORM, documentos) NO DEBEN salir de la infraestructura. Se convierten a tipos de dominio con un *mapper*.
 - **R-INF-03 (INV)** — La infraestructura DEBE traducir los fallos del almacén que tienen significado de negocio (duplicado, clave ajena) a los códigos del catálogo de dominio, conservando la causa original. Los demás fallos salen como error técnico, sin inventar códigos de dominio.
 - **R-INF-04 (DEF)** — Los reintentos, los *timeouts*, los *circuit breakers* y la caché DEBEN implementarse en infraestructura, de forma transparente para el resto.
+- **R-INF-05 (DEF)** — Un adaptador, incluido el cliente de API de un frontend, DEBE exponer solo los métodos del puerto o de la interfaz que implementa (`PaymentGateway.charge`). El método HTTP, la URL y las llamadas a la librería quedan dentro.
 
 **Shared**
 
@@ -172,15 +175,15 @@ Las capas son roles, no nombres de carpeta. Cada archivo, una sola capa.
 
 ### 3.1 Mapa de capas
 
-Vive en `docs/ARCHITECTURE.md` (plantilla: `assets/ARCHITECTURE.template.md`): glob de cada rol; módulo y API pública; rutas del framework; convenciones; variante, organización, política de errores (R-ERR-05), estilo de casos de uso (R-PAR-08); herramienta y comando de fronteras.
+Vive en `docs/ARCHITECTURE.md` (plantilla: `assets/ARCHITECTURE.template.md`): glob de cada rol; módulo y API pública; rutas del framework; convenciones; variante, organización, política de errores (R-ERR-05), estilo de casos de uso (R-PAR-08); verbo de lectura (R-EST-10); herramienta y comando de fronteras. Son decisiones estables: el fichero se escribe al crearlo y después solo cambia cuando una tarea cambia una de ellas.
 
 ### 3.2 Inferir el mapa cuando no existe
 
-Árbol → imposición del framework → rol vacío junto a piezas parecidas, sin niveles nuevos en la raíz → registrar y confirmar si es interactivo. Vacío y sin imposición: por módulo y capa, o solo por capa. Carpeta nueva: nombre habitual del stack; si no hay, el del rol.
+Árbol → imposición del framework → rol vacío junto a piezas parecidas, sin niveles nuevos en la raíz → registrar y confirmar si es interactivo. Vacío y sin imposición: un solo dominio, solo por capa (por defecto); varios subdominios con poco en común, por módulo y capa. Carpeta nueva: nombre habitual del stack; si no hay, el del rol.
 
 ### 3.3 Nombres
 
-Patrón conceptual fijo; forma escrita la del proyecto. Controlador `OrderController`; esquema `AddLineRequestSchema`; caso de uso `AddOrderLine`; comando `AddOrderLineCommand`; DTO `OrderSummary`; puerto `Clock`; entidad `Order`; interfaz `OrderRepository`; concreto `SqlOrderRepository`; *mapper* `toOrderSummary`; código `ORDER_NOT_FOUND`. Detalle: `references/names-and-folders.md`.
+Patrón conceptual fijo; forma escrita la del proyecto. Controlador `OrderController`; esquema `AddLineRequestSchema`; caso de uso `AddOrderLine`; comando `AddOrderLineCommand`; DTO `OrderSummary`; puerto `Clock`; entidad `Order`; interfaz `OrderRepository`; concreto `SqlOrderRepository`; *mapper* `toOrderSummary`; código `ORDER_NOT_FOUND`. Operaciones por intención, no por CRUD: `placeOrder`, `cancelOrder`, `findPendingOrdersOf`; `save` solo para el agregado. Detalle: `references/names-and-folders.md`.
 
 ### 3.4 Reglas de estructura
 
@@ -192,6 +195,8 @@ Patrón conceptual fijo; forma escrita la del proyecto. Controlador `OrderContro
 - **R-EST-06 (DEF)** — El proyecto DEBERÍA verificar en integración continua las reglas R-GEN-04, R-DOM-01, R-PRE-04, R-SHR-01 y R-EST-02 con una herramienta automática de análisis de dependencias del ecosistema del proyecto, configurada con contratos de capas y de importaciones prohibidas sobre las rutas del mapa.
 - **R-EST-07 (INV)** — Cada archivo nuevo DEBE colocarse en la ubicación que el mapa de capas asigna a su capa. Si su capa no tiene ubicación en el mapa, se propone una (sección 3.2) antes de crearlo.
 - **R-EST-08 (INV)** — Cuando el framework imponga la ubicación o la forma de un archivo (rutas basadas en ficheros, pantallas, migraciones, configuración), esa imposición prevalece. El archivo se clasifica por su rol y DEBE mantenerse delgado: delega en la capa que corresponda en lugar de contener lógica de otras capas.
+- **R-EST-09 (DEF)** — Cada operación que define el proyecto (caso de uso, método de entidad, de repositorio o de puerto, operación de presentación y función de un cliente de API) DEBE nombrarse con un verbo del negocio y su objeto (`placeOrder`, `cancelOrder`). NO DEBE nombrarse con un verbo sin objeto de negocio (`update`, `handle`, `process`), con un verbo del protocolo (`post`, `patch`, `put`) ni con `get`, `fetch`, `update` o `delete` cuando el negocio tiene un término propio (`cancelOrder`, no `deleteOrder`). `create` y `delete` con su objeto valen solo si son literalmente la operación del negocio (`createCountry` en un catálogo de la variante ligera). Quedan fuera los nombres que impone el framework (R-EST-08), los accesores de datos que impone el lenguaje y lo privado de un adaptador.
+- **R-EST-10 (DEF)** — El proyecto DEBERÍA declarar en `docs/ARCHITECTURE.md` un único verbo de lectura (si no declara ninguno, `find`). El agente DEBE tomar el término de una operación de las que ya existen en el código del módulo; si el término es nuevo, lo fija en el plan de la tarea y, si el flujo es interactivo, lo confirma. Los términos de cada operación NO DEBEN añadirse a `docs/ARCHITECTURE.md`.
 
 ---
 
@@ -374,7 +379,8 @@ Checklist: `SKILL.md`.
 | Controlador gordo             | Reglas o SQL en el controlador                | Caso de uso + dominio (R-PRE-02)          |
 | Modelo anémico                | Entidades con *setters*; negocio en servicios | Reglas en la entidad (R-DOM-02, R-DOM-03) |
 | Fuga del ORM                  | Entidad ORM como dominio o API                | *Mapper* (R-INF-02)                       |
-| Repositorio genérico          | SQL o filtros arbitrarios                     | Métodos con intención (R-DOM-05)          |
+| Repositorio genérico          | SQL o filtros arbitrarios                     | Métodos con intención (R-DOM-05, R-DOM-06) |
+| CRUD genérico                 | `getX`, `updateX(cambios)`, un `PATCH` que hace varias cosas | Nombre de intención y una ruta por operación (R-EST-09, R-PRE-06) |
 | *Sinkhole*                    | Caso de uso que solo reenvía                  | Ligera o consulta (R-FLU-07)              |
 | Lasaña                        | Abstracciones de más                          | Cuatro capas como máximo                  |
 | Shared cajón de sastre        | `utils` con negocio                           | Devolver al módulo (R-SHR-02, R-SHR-03)   |

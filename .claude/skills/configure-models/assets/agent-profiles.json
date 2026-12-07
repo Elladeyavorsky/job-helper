@@ -3,7 +3,38 @@
   "tiers": {
     "heavy": "Pesado: el modelo más capaz que tengas.",
     "standard": "Estándar: buen equilibrio entre calidad y coste.",
-    "light": "Ligero: el más rápido y barato."
+    "light": "Ligero: el más rápido y barato.",
+    "second": "Segunda opinión: uno capaz y distinto del primer revisor."
+  },
+  "efforts": {
+    "why": "Los proveedores desaconsejan el esfuerzo más alto como punto de partida: es el más lento y el que más tokens gasta. Por eso ningún nivel lleva xhigh ni max por defecto; quien lo quiera lo sube aquí.",
+    "levels": {
+      "heavy": {
+        "level": "high",
+        "why": "Razona a fondo, sin pagar el coste de xhigh: un fallo aquí se repite en todas las rondas."
+      },
+      "standard": {
+        "level": "medium",
+        "why": "Equilibrio entre calidad, tokens y tiempo para escribir código y tests a partir de una spec clara."
+      },
+      "light": {
+        "level": "low",
+        "why": "Tareas acotadas: razonar más solo añade espera."
+      },
+      "second": {
+        "level": "high",
+        "why": "Segunda opinión capaz: razona como el primer revisor, con otro modelo."
+      }
+    }
+  },
+  "transfers": {
+    "why": "RGPD cap. V (art. 44 a 49): los datos personales solo salen de la UE/EEE con una base. La declara cada proveedor, que es quien recibe el texto, no cada modelo.",
+    "bases": {
+      "eee": "El proveedor procesa los datos en la UE/EEE: no hay transferencia (art. 44).",
+      "adecuacion": "País con decisión de adecuación de la Comisión (art. 45). En EE. UU., solo organizaciones de la lista del Marco de Privacidad de Datos.",
+      "clausulas": "Cláusulas contractuales tipo, Decisión de Ejecución 2021/914 (art. 46).",
+      "ninguna": "Sin base: no se aplica ningún modelo de este proveedor."
+    }
   },
   "agents": {
     "concept-developer": {
@@ -26,21 +57,22 @@
       "tier": "heavy",
       "why": "Responde dudas legales con su fuente: una respuesta mal leída acaba como requisito en la spec."
     },
-    "manage-issue": {
-      "tier": "light",
-      "why": "Rellena una plantilla y lanza scripts."
+    "pr-reviewer": {
+      "tier": "heavy",
+      "why": "Revisa la pull request: un fallo que no ve puede llegar a fusionarse."
     },
-    "manage-pr": {
-      "tier": "light",
-      "why": "Rellena una plantilla y lanza scripts."
+    "pr-second-reviewer": {
+      "tier": "second",
+      "differsFrom": "pr-reviewer",
+      "why": "Revisa la misma pull request con otro modelo, que ve otros fallos."
     },
-    "manage-branch": {
-      "tier": "light",
-      "why": "Un script, sin criterio."
+    "repo-reader": {
+      "tier": "standard",
+      "why": "Lee y filtra el repositorio para la entrevista: con un modelo ligero, el resumen puede dejar fuera lo que importa y se pregunta lo que el repositorio ya responde."
     },
-    "manage-commit": {
-      "tier": "light",
-      "why": "Uno o dos scripts, sin criterio."
+    "pr-judge": {
+      "tier": "heavy",
+      "why": "Contrasta las dos revisiones con el código y decide el resultado."
     }
   },
   "tools": {
@@ -68,11 +100,19 @@
           "/.*(^|[-_./])mini($|[-_.])",
           "/(.*/)?gemini-[^/]*flash[^/]*$",
           "/(.*/)?claude-[^/]*sonnet[^/]*$"
+        ],
+        "second": [
+          "/(.*/)?gpt-[\\d.]+-codex$",
+          "/(.*/)?gpt-[\\d.]+$",
+          "/(.*/)?claude-[^/]*sonnet[^/]*$",
+          "/(.*/)?claude-[^/]*opus[^/]*$"
         ]
-      }
+      },
+      "noEffort": "opencode solo admite el esfuerzo como sufijo del modelo (modelo#variante), sin validar que la variante exista: no se escribe."
     },
     "cursor": {
       "name": "Cursor",
+      "vendor": "Anysphere (Cursor)",
       "agentsDir": ".cursor/agents",
       "extension": "md",
       "patterns": {
@@ -90,11 +130,20 @@
           "^claude-.*haiku",
           "(^|[-_.])mini($|[-_.])",
           "^composer"
+        ],
+        "second": [
+          "^gpt-5(\\.\\d+)?-high$",
+          "^gpt-5(\\.\\d+)?$",
+          "^claude-.*sonnet",
+          "^claude-.*opus",
+          "^composer"
         ]
-      }
+      },
+      "noEffort": "Cursor fija el esfuerzo en el nombre del modelo, no en un campo del agente: elígelo con --set."
     },
     "claude": {
       "name": "Claude Code",
+      "vendor": "Anthropic",
       "agentsDir": ".claude/agents",
       "extension": "md",
       "aliases": [
@@ -121,11 +170,21 @@
           "^claude-.*haiku",
           "^sonnet$",
           "^claude-.*sonnet"
+        ],
+        "second": [
+          "^sonnet$",
+          "^claude-.*sonnet",
+          "^opus$",
+          "^claude-.*opus"
         ]
+      },
+      "effort": {
+        "key": "effort"
       }
     },
     "codex": {
       "name": "Codex",
+      "vendor": "OpenAI",
       "agentsDir": ".codex/agents",
       "extension": "toml",
       "patterns": {
@@ -141,7 +200,14 @@
           "(^|[-_.])mini($|[-_.])",
           "^gpt-[\\d.]+-codex$",
           "^gpt-[\\d.]+$"
+        ],
+        "second": [
+          "^gpt-[\\d.]+$",
+          "^gpt-[\\d.]+-codex$"
         ]
+      },
+      "effort": {
+        "key": "model_reasoning_effort"
       }
     }
   }

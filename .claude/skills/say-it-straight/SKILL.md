@@ -1,6 +1,6 @@
 ---
 name: say-it-straight
-description: "Prosa en español para issues, spec, PRs y docs: declarativa, concreta y sin relleno defensivo. La usan manage-issue, manage-pr, concept-developer, code-tester y concept-tester. Fuera de alcance: commits (commit-changes, inglés) y chat del orquestador."
+description: "Prosa en español para issues, spec, PRs y docs: declarativa, concreta y sin relleno defensivo. La usan el orquestador (al rellenar la issue y la PR), concept-developer, code-tester y concept-tester. Fuera de alcance: commits (commit-changes, inglés) y chat del orquestador."
 ---
 
 # Skill: Say it straight
@@ -14,7 +14,7 @@ description: "Prosa en español para issues, spec, PRs y docs: declarativa, conc
 ## 2. Contexto y Alcance
 
 - **Cuándo actuar:** Al redactar el cuerpo de una issue, `## Spec`, `## Plan`, `## Tasks`, el cuerpo de una PR, o el `README.md` y los `docs/` que el cambio toque. Al comprobar, `concept-tester` aplica estas reglas además de la verdad frente al código, y sus hallazgos de redacción son observaciones.
-- **Fuera de alcance:** Títulos de issue y PR (inglés, plantillas). Mensajes de commit y desglose (`commit-changes`, inglés). Respuestas del orquestador y entrevistas. No traduzcas identificadores de código.
+- **Fuera de alcance:** Títulos de issue y PR (inglés, plantillas). Mensajes de commit y desglose (`commit-changes`, inglés). Respuestas del orquestador y entrevistas. Comentarios de ronda y cierre en la issue (`<!-- Ronda N -->`). No traduzcas identificadores de código.
 
 Precedencia:
 
@@ -37,7 +37,7 @@ Precedencia:
 
 ## 4. Herramientas y APIs Asignadas
 
-- **Plantillas de `manage-issue` y `manage-pr-base`:** La forma del cuerpo.
+- **Plantillas de `manage-issue` y `manage-pr`:** La forma del cuerpo.
 - **Plantillas de `issue-spec`:** La forma de Spec, Plan y Tasks.
 - **`docs/STYLE.md` del proyecto:** Si existe, manda sobre tono local en docs del consumidor.
 
@@ -49,6 +49,7 @@ Precedencia:
 - **Conserva límites válidos:** Huecos, Fuera de esto, RNF y condiciones que cambian la interpretación.
 - **Conclusión primero** en cada bloque (issue, sección de spec, párrafo de PR).
 - **Forma afirmativa** cuando sea posible; **lenguaje concreto**; **omite palabras de más**.
+- **Sin rastros del forge en el producto:** En `README.md`, `docs/`, `AGENTS.md` y en la prosa de la spec no van números ni URLs de issues o pull requests, ni frases del tipo «ver la issue #N» o «esta PR». El enlace al forge queda en `Closes #N` en la sección Issue del cuerpo de la PR y en `Refs #N` en los commits; no lo copies a la documentación del proyecto. La spec describe el requisito, no el ticket.
 
 ### Construcciones a evitar (salvo que la precisión lo exija)
 

@@ -166,12 +166,21 @@ function countHtmlComments(text) {
   return text.split("<!--").length - 1;
 }
 
+// El encabezado de un comentario de la skill review-pr sobre un punto que se queda sin cambiar.
+export const WARNING_HEADING = "## Advertencia de revisión";
+
+export function isWarning(body) {
+  return normalize(body ?? "").trim().split("\n")[0].trim() === WARNING_HEADING;
+}
+
 // Deja lo que puede llegar a un agente y apunta qué cuentas se omiten y cuáles llevaban texto oculto.
+// Una advertencia de la revisión no es un cambio pedido: no llega ni cuenta como omitida.
 export function screenNotes({ reviews = [], comments = [], lineComments = [] }, viewer, accepted = []) {
   const omitted = new Set();
   const hidden = new Set();
   const screen = (list) =>
     list.flatMap((item) => {
+      if (isWarning(item.body)) return [];
       if (!isTrusted(item, viewer, accepted)) {
         omitted.add(authorOf(item) || "(sin autor)");
         return [];
@@ -268,7 +277,160 @@ export function sinceLastClose(notes) {
   return notes.slice(notes.findLastIndex((note) => note.mark === "Cierre") + 1);
 }
 
-// Tasks marcadas que no figuran en ninguna línea «Tasks:». Las de manage-* son de la pull request, no del ciclo.
+// El bloque de una task de «## Tasks»: su línea y sus subviñetas. Vacío si no está.
+export function taskBlock(tasks, id) {
+  return (
+    normalize(tasks ?? "")
+      .split(/^(?=\s*- \[)/m)
+      .find((block) => new RegExp(`^\\s*- \\[[ xX]\\] \\*\\*${id}:\\*\\*`).test(block))
+      ?.replace(/\n+(?=###|$)[\s\S]*$/, "")
+      .trim() ?? ""
+  );
+}
+
+// La ronda declarada en el bloque de una task («- **Ronda:** 1» o «Ronda 1»), o null si no consta.
+export function taskRound(block) {
+  const match = normalize(block ?? "").match(/(?:\*\*Ronda:\*\*|\bRonda:?)\s*(0|[1-9]|cierre)\b/i);
+  return match ? match[1].toLowerCase() : null;
+}
+
+const PLAN_ROUND_HEADING = /^### Ronda (0|[1-9]|cierre)\b/i;
+
+const PLAN_SHARED_FOR_AUDIENCE = {
+  code: new Set([
+    "Análisis de impacto",
+    "Diseño técnico",
+    "Riesgos y mitigaciones",
+    "Capas",
+    "Estilo",
+  ]),
+  tests: new Set([
+    "Análisis de impacto",
+    "Diseño técnico",
+    "Riesgos y mitigaciones",
+    "Capas",
+    "Estilo",
+    "Estrategia de testing",
+    "Traducción a tests",
+  ]),
+  cierre: new Set(["Análisis de impacto", "Diseño técnico", "Comprobación de concepto"]),
+};
+
+function planSectionTitle(chunk) {
+  return chunk.match(/^### (.+?)$/m)?.[1]?.trim() ?? "";
+}
+
+// Audiencia del plan filtrado por ronda: code-developer (code), code-tester (tests), cierre del bloque (cierre) o sin recorte de subsecciones compartidas (concept).
+export function inferPlanAudience({ taskBlock, round } = {}) {
+  if (taskBlock) {
+    const agent = taskBlock.match(/\*\*Agente:\*\*\s*`([^`]+)`/)?.[1];
+    if (agent === "code-tester") return "tests";
+    if (agent === "code-developer") return "code";
+  }
+  const target = round !== undefined && round !== null ? String(round).toLowerCase() : null;
+  if (target === "cierre") return "cierre";
+  if (target !== null) return "code";
+  return "concept";
+}
+
+// Filtra «## Plan» por audiencia y por «### Ronda R». Si el plan no tiene encabezados «### Ronda …», lo devuelve entero.
+export function filterPlanByRound(plan, round, audience = "concept") {
+  const text = normalize(plan ?? "").trim();
+  if (!text || round === undefined || round === null) return text;
+  const chunks = text.split(/^(?=### )/m).map((chunk) => chunk.trim()).filter(Boolean);
+  if (!chunks.some((chunk) => PLAN_ROUND_HEADING.test(chunk))) return text;
+  const target = String(round).toLowerCase();
+  const aud = String(audience).toLowerCase();
+  return chunks
+    .filter((chunk) => {
+      const match = chunk.match(PLAN_ROUND_HEADING);
+      if (match) {
+        if (target === "cierre") return false;
+        return match[1].toLowerCase() === target;
+      }
+      if (aud === "concept") return true;
+      if (aud === "cierre") return PLAN_SHARED_FOR_AUDIENCE.cierre.has(planSectionTitle(chunk));
+      const allowed = PLAN_SHARED_FOR_AUDIENCE[aud] ?? PLAN_SHARED_FOR_AUDIENCE.code;
+      return allowed.has(planSectionTitle(chunk));
+    })
+    .join("\n\n");
+}
+
+function parsePlanAudience(value) {
+  const audience = String(value ?? "").toLowerCase();
+  if (!audience) return null;
+  if (!["code", "tests", "concept", "cierre"].includes(audience)) {
+    throw new IssueSpecError("--audience tiene que ser code, tests, concept o cierre.", 1);
+  }
+  return audience;
+}
+
+// Lo que pide `read`: el cuerpo entero, una sección, varias (con su encabezado) o el bloque de una task.
+export function readParts(body, { section, task, round, audience } = {}) {
+  if (round !== undefined && !/^(?:0|[1-9]|cierre)$/i.test(String(round))) {
+    throw new IssueSpecError("--round tiene que ser 0, de 1 a 9 o cierre.", 1);
+  }
+  if (!section && !task && round === undefined) return normalize(body);
+  const parsed = parseBody(body);
+  const names = section ? section.split(",").map((name) => name.trim()).filter(Boolean) : [];
+  for (const name of names) {
+    if (name !== "top" && !SECTIONS.includes(name)) throw new IssueSpecError("La sección tiene que ser top, spec, plan o tasks.", 1);
+  }
+  if (task !== undefined && !/^TASK-\d+$/.test(task ?? "")) throw new IssueSpecError("--task tiene que ser un id TASK-NN.", 1);
+  const block = task ? taskBlock(parsed.sections.tasks, task) : null;
+  if (task && !block) throw new IssueSpecError(`La issue no tiene la task ${task}.`, 1);
+  const effectiveRound = round !== undefined ? String(round).toLowerCase() : block ? taskRound(block) : null;
+  const planAudience =
+    parsePlanAudience(audience) ?? (effectiveRound ? inferPlanAudience({ taskBlock: block, round: effectiveRound }) : "concept");
+  const contentOf = (name) => {
+    if (name === "top") return parsed.top;
+    if (name === "plan" && effectiveRound) return filterPlanByRound(parsed.sections.plan ?? "", effectiveRound, planAudience);
+    return parsed.sections[name] ?? "";
+  };
+  if (names.length === 1 && !task) return contentOf(names[0]);
+  if (names.length === 0 && block) return block;
+  if (names.length === 0 && effectiveRound) {
+    return buildBody({
+      top: parsed.top,
+      sections: {
+        ...parsed.sections,
+        ...(parsed.sections.plan !== undefined ? { plan: contentOf("plan") } : {}),
+      },
+    }).trimEnd();
+  }
+  const parts = names.filter((name) => !(task && name === "tasks")).map((name) => (name === "top" ? parsed.top : `${HEADINGS[name]}\n\n${contentOf(name)}`));
+  if (block) parts.push(`${HEADINGS.tasks}\n\n${block}`);
+  return parts.join("\n\n");
+}
+
+// Resumen compacto para el orquestador: estado, huella, recuento de casillas y primera task sin marcar.
+export function formatStatus(body) {
+  const parsed = parseBody(body);
+  const huella = hashTop(parsed.top);
+  const state = parsed.sections.spec?.match(/^> Estado:\s*\*\*([^*]+)\*\*/m)?.[1]?.trim() ?? "sin spec";
+  const blocks = normalize(parsed.sections.tasks ?? "")
+    .split(/^(?=\s*- \[)/m)
+    .map((block) => block.replace(/\n+(?=###|$)[\s\S]*$/, "").trim())
+    .filter((block) => /^\s*- \[[ xX]\] \*\*TASK-\d+:\*\*/.test(block));
+  let checked = 0;
+  let next = "ninguna";
+  for (const block of blocks) {
+    const match = block.match(/^\s*- \[([ xX])\] \*\*(TASK-\d+):\*\*\s*(.*)$/m);
+    if (!match) continue;
+    if (match[1].toLowerCase() === "x") {
+      checked += 1;
+    } else if (next === "ninguna") {
+      const agent = block.match(/\*\*Agente:\*\*\s*`([^`]+)`/)?.[1];
+      const round = taskRound(block);
+      const meta = [agent, round ? `ronda ${round}` : null].filter(Boolean).join(", ");
+      next = `${match[2]}${meta ? ` (${meta})` : ""}: ${match[3].trim()}`;
+    }
+  }
+  return [`Estado: ${state}`, `Huella: ${huella}`, `Tasks: ${checked}/${blocks.length} marcadas`, `Siguiente: ${next}`].join("\n");
+}
+
+// Tasks marcadas que no figuran en ninguna línea «Tasks:». Las de la fase Pull request (agente `orquestador`,
+// o `manage-*` en issues anteriores a quitar esos agentes) no son del ciclo.
 export function untracedTasks(tasks, notes) {
   const traced = new Set(
     notes
@@ -280,7 +442,7 @@ export function untracedTasks(tasks, notes) {
     .split(/^(?=\s*- \[)/m)
     .flatMap((block) => {
       const id = block.match(/^\s*- \[[xX]\] \*\*(TASK-\d+):\*\*/)?.[1];
-      const fromPullRequest = /\*\*Agente:\*\*\s*`manage-/.test(block);
+      const fromPullRequest = /\*\*Agente:\*\*\s*`(?:manage-|orquestador`)/.test(block);
       return id && !fromPullRequest && !traced.has(id) ? [id] : [];
     });
 }
@@ -308,16 +470,27 @@ function screenedLines(reviewDecision, screened) {
 
 export const NOTHING_PENDING = "No hay cambios pedidos desde la última revisión.";
 
-// En simple mode nadie marca una decisión: o queda texto pendiente o se dice que no lo hay.
-function pendingLines(screened) {
+// Las notas con texto de un screened: lo que entrega `reviews` sin --summary.
+function notesWithText(screened) {
   const withBody = (list) => list.filter((item) => item.body?.trim());
-  const notes = {
+  return {
     reviews: withBody(screened.notes.reviews),
     comments: withBody(screened.notes.comments),
     lineComments: withBody(screened.notes.lineComments.filter((comment) => !comment.isResolved)),
   };
+}
+
+// En simple mode nadie marca una decisión: o queda texto pendiente o se dice que no lo hay.
+function pendingLines(screened) {
+  const notes = notesWithText(screened);
   if (Object.values(notes).some((list) => list.length)) return screenedLines(null, { ...screened, notes });
   return [NOTHING_PENDING, ...accountLines(screened)].join("\n\n");
+}
+
+// `reviews --summary`: cuántas notas con texto hay, quién pide cambios y las cuentas, sin el texto de ninguna nota.
+function summaryLines(screened, extra = []) {
+  const count = Object.values(notesWithText(screened)).reduce((total, list) => total + list.length, 0);
+  return [count ? `Cambios pedidos: ${count}` : NOTHING_PENDING, ...extra, ...accountLines(screened)].join("\n");
 }
 
 function closesIssue(body, number) {
@@ -327,7 +500,7 @@ function closesIssue(body, number) {
 }
 
 // La revisión del merge request abierto que cierra la issue. En simple mode cuenta también quien lo creó.
-async function gitlabReviewNotes(api, number, viewer, accepted, { solo = false, since = null } = {}) {
+async function gitlabReviewNotes(api, number, viewer, accepted, { solo = false, since = null, summary = false } = {}) {
   const found = (await listOpenMergeRequests(api)).find((item) => closesIssue(item.description, number));
   if (!found) throw new IssueSpecError("No hay un merge request abierto que cierre esta issue.", 1);
   const review = await reviewSummary(api, found, { withAuthor: solo });
@@ -361,9 +534,10 @@ async function gitlabReviewNotes(api, number, viewer, accepted, { solo = false, 
     viewer,
     accepted,
   );
-  if (solo) return `${pendingLines(screened)}\n`;
+  if (solo) return `${summary ? summaryLines(screened) : pendingLines(screened)}\n`;
   const extra = [`Piden cambios: ${review.askers.join(", ") || "nadie"}`];
   if (!review.statesAvailable) extra.push("Esta instancia no dice quién pidió cambios: la decisión sale de los hilos y las aprobaciones.");
+  if (summary) return `${summaryLines(screened, extra)}\n`;
   return `${screenedLines(review.decision, screened)}\n\n${extra.join("\n")}\n`;
 }
 
@@ -382,27 +556,64 @@ function checkWritable(body, limit = MAX_BODY) {
   }
 }
 
-export function replaceSections(body, replacements, expected, limit = MAX_BODY) {
+// Conserva las casillas marcadas del cuerpo remoto en el contenido entrante.
+// Solo toca los ids que siguen presentes: una task eliminada no reaparece.
+export function preserveCheckedTasks(original, incoming) {
+  const checked = new Set(
+    [...normalize(original ?? "").matchAll(/^[ \t]*- \[([xX])\] \*\*(TASK-\d+):\*\*/gm)].map((m) => m[2]),
+  );
+  return normalize(incoming ?? "").replace(
+    /^([ \t]*- )\[([ xX])\]([ \t]*\*\*(TASK-\d+):\*\*)/gm,
+    (line, prefix, mark, rest, id) => `${prefix}[${checked.has(id) || mark === "X" ? "x" : mark}]${rest}`,
+  );
+}
+
+export function replaceSections(body, replacements, expected, limit = MAX_BODY, options = {}) {
   const parsed = parseBody(body);
   checkTop(parsed, expected);
-  for (const [name, content] of Object.entries(replacements)) parsed.sections[name] = stripHeading(name, content);
+  for (const [name, content] of Object.entries(replacements)) {
+    let section = stripHeading(name, content);
+    if (name === "tasks" && !options.resetTasks) {
+      section = preserveCheckedTasks(parsed.sections.tasks ?? "", section);
+    }
+    parsed.sections[name] = section;
+  }
   const next = buildBody(parsed);
   checkWritable(next, limit);
   return next;
 }
 
-export function tickTask(body, task, expected) {
+// Marca varios ids en una sola escritura. Los ya marcados se omiten y se informan.
+export function tickTasks(body, tasks, expected) {
   const parsed = parseBody(body);
   checkTop(parsed, expected);
   if (parsed.sections.tasks === undefined) throw new IssueSpecError("La issue no tiene sección Tasks.", 1);
-  const pattern = new RegExp(`^(\\s*- )\\[ \\]( \\*\\*${task}:\\*\\*)`, "m");
-  if (!pattern.test(parsed.sections.tasks)) {
-    const done = new RegExp(`^\\s*- \\[x\\] \\*\\*${task}:\\*\\*`, "mi");
-    if (done.test(parsed.sections.tasks)) return null;
-    throw new IssueSpecError(`No hay ninguna ${task} sin marcar en Tasks.`, 1);
+  const seen = new Set();
+  for (const task of tasks) {
+    if (!/^TASK-\d+$/.test(task)) throw new IssueSpecError("Indica la task como TASK-NN.", 1);
+    seen.add(task);
   }
-  parsed.sections.tasks = parsed.sections.tasks.replace(pattern, "$1[x]$2");
-  return buildBody(parsed);
+  const marked = [];
+  const already = [];
+  let section = parsed.sections.tasks;
+  for (const task of seen) {
+    const pattern = new RegExp(`^(\\s*- )\\[ \\]( \\*\\*${task}:\\*\\*)`, "m");
+    if (pattern.test(section)) {
+      section = section.replace(pattern, "$1[x]$2");
+      marked.push(task);
+    } else if (new RegExp(`^\\s*- \\[x\\] \\*\\*${task}:\\*\\*`, "mi").test(section)) {
+      already.push(task);
+    } else {
+      throw new IssueSpecError(`No hay ninguna ${task} sin marcar en Tasks.`, 1);
+    }
+  }
+  parsed.sections.tasks = section;
+  return { body: buildBody(parsed), marked, already };
+}
+
+export function tickTask(body, task, expected) {
+  const { body: next, marked } = tickTasks(body, [task], expected);
+  return marked.length ? next : null;
 }
 
 export function setState(body, state, date, expected) {
@@ -420,7 +631,7 @@ function parseArgs(args) {
   const [command, number, ...rest] = args;
   if (!command || !/^\d+$/.test(number ?? "")) {
     throw new IssueSpecError(
-      "Uso: can-edit N | read N [--revision] [--section top|spec|plan|tasks] | top-hash N [--revision] | write N --expect-top H [--revision] [--spec F] [--plan F] [--tasks F] | tick N TASK-NN --expect-top H [--revision] | state N Borrador|Implementada|Fallida --expect-top H [--revision] | comment N F | rounds N [--revision] [--since-close] [--accept LOGINS] | trace N [--revision] [--accept LOGINS] | reviews N [--accept LOGINS] [--simple] | revision N F",
+      "Uso: can-edit N | status N [--revision] | read N [--revision] [--section top|spec|plan|tasks[,…]] [--task TASK-NN] [--round 0|1..9|cierre] [--audience code|tests|concept|cierre] | top-hash N [--revision] | write N --expect-top H [--revision] [--spec F] [--plan F] [--tasks F] [--reset-tasks] | tick N TASK-NN [TASK-NN …] --expect-top H [--revision] | close-round N F [TASK-NN …] [--expect-top H] [--revision] | state N Borrador|Implementada|Fallida --expect-top H [--revision] | comment N F | rounds N [--revision] [--since-close] [--accept LOGINS] | trace N [--revision] [--accept LOGINS] | reviews N [--accept LOGINS] [--simple] [--summary] | revision N F",
       1,
     );
   }
@@ -429,6 +640,8 @@ function parseArgs(args) {
     if (rest[i] === "--revision") options.revision = true;
     else if (rest[i] === "--since-close") options.sinceClose = true;
     else if (rest[i] === "--simple") options.solo = true;
+    else if (rest[i] === "--summary") options.summary = true;
+    else if (rest[i] === "--reset-tasks") options.resetTasks = true;
     else if (rest[i].startsWith("--")) options[rest[i].slice(2)] = rest[++i];
     else options.positional.push(rest[i]);
   }
@@ -510,7 +723,7 @@ async function execute(
     if (api) return createNote(api, number, text);
     return withTemporary(text, (path) => call(["issue", "comment", number, ...repo, "--body-file", path]));
   };
-  // La cuenta del token: GITLAB_TOKEN en GitLab y, en GitHub, el GITHUB_TOKEN con el que gh.sh lanza gh.
+  // La cuenta del token: el FORGE_TOKEN del .env, con el que gh.sh lanza gh y gitlab.mjs llama a la API.
   const viewerLogin = async () => {
     if (api) return (await whoami(api)).username;
     const { login } = JSON.parse((await call(["api", "user"])) || "{}");
@@ -595,13 +808,28 @@ async function execute(
     );
   };
 
+  const validateComment = (text) => {
+    checkWritable(text, limits.comment);
+    if (isRevisionComment(text)) {
+      throw new IssueSpecError("El comentario de ronda no puede ser un comentario de revisión. Usa revision.", 1);
+    }
+    if (/^<!--\s*(ronda|cierre)/i.test(normalize(text).trim()) && !roundMark(text)) {
+      throw new IssueSpecError("La primera línea tiene que ser solo <!-- Ronda N -->, de 1 a 9, o <!-- Cierre -->. No se publica.", 1);
+    }
+  };
+
   if (command === "read") {
     const { body } = await source();
-    if (!options.section) return normalize(body);
-    const parsed = parseBody(body);
-    if (options.section === "top") return parsed.top;
-    if (!SECTIONS.includes(options.section)) throw new IssueSpecError("La sección tiene que ser top, spec, plan o tasks.", 1);
-    return parsed.sections[options.section] ?? "";
+    return readParts(body, {
+      section: options.section,
+      task: options.task,
+      round: options.round,
+      audience: options.audience,
+    });
+  }
+  if (command === "status") {
+    const { body } = await source();
+    return formatStatus(body);
   }
   if (command === "can-edit") {
     if (api) return (await canEditIssue(api, number)) ? "yes" : "no";
@@ -618,17 +846,51 @@ async function execute(
     if (!Object.keys(replacements).length) throw new IssueSpecError("Indica al menos --spec, --plan o --tasks.", 1);
     const { id, body } = await source();
     const limit = id == null ? limits.issue : limits.comment;
-    await persist(replaceSections(body, replacements, options["expect-top"], limit), id);
+    await persist(replaceSections(body, replacements, options["expect-top"], limit, { resetTasks: options.resetTasks }), id);
     return `Issue #${number}: ${Object.keys(replacements).join(", ")} escritas.`;
   }
   if (command === "tick") {
-    const task = options.positional[0];
-    if (!/^TASK-\d+$/.test(task ?? "")) throw new IssueSpecError("Indica la task como TASK-NN.", 1);
+    const tasks = options.positional;
+    if (!tasks.length || tasks.some((task) => !/^TASK-\d+$/.test(task))) {
+      throw new IssueSpecError("Indica la task como TASK-NN.", 1);
+    }
     const { id, body } = await source();
-    const next = tickTask(body, task, options["expect-top"]);
-    if (next === null) return `Issue #${number}: ${task} ya estaba marcada.`;
-    await persist(next, id);
-    return `Issue #${number}: ${task} marcada.`;
+    const { body: next, marked, already } = tickTasks(body, tasks, options["expect-top"]);
+    const lines = [];
+    if (marked.length) {
+      await persist(next, id);
+      lines.push(`Issue #${number}: ${marked.join(", ")} marcada${marked.length === 1 ? "" : "s"}.`);
+    }
+    if (already.length) {
+      lines.push(`Issue #${number}: ${already.join(", ")} ya estaba${already.length === 1 ? "" : "n"} marcada${already.length === 1 ? "" : "s"}.`);
+    }
+    return lines.join("\n");
+  }
+  if (command === "close-round") {
+    const [file, ...tasks] = options.positional;
+    if (!file) throw new IssueSpecError("Indica el fichero del comentario.", 1);
+    if (tasks.some((task) => !/^TASK-\d+$/.test(task))) {
+      throw new IssueSpecError("Indica la task como TASK-NN.", 1);
+    }
+    const text = await readFile(file, "utf8");
+    validateComment(text);
+    if (!tasks.length) {
+      if (options["expect-top"]) checkTop(parseBody((await source()).body), options["expect-top"]);
+      await postComment(text);
+      return `Issue #${number}: comentario publicado.`;
+    }
+    const { id, body } = await source();
+    const { body: next, marked, already } = tickTasks(body, tasks, options["expect-top"]);
+    await postComment(text);
+    const lines = [`Issue #${number}: comentario publicado.`];
+    if (marked.length) {
+      await persist(next, id);
+      lines.push(`Issue #${number}: ${marked.join(", ")} marcada${marked.length === 1 ? "" : "s"}.`);
+    }
+    if (already.length) {
+      lines.push(`Issue #${number}: ${already.join(", ")} ya estaba${already.length === 1 ? "" : "n"} marcada${already.length === 1 ? "" : "s"}.`);
+    }
+    return lines.join("\n");
   }
   if (command === "state") {
     const { id, body } = await source();
@@ -639,13 +901,7 @@ async function execute(
     const file = options.positional[0];
     if (!file) throw new IssueSpecError("Indica el fichero del comentario.", 1);
     const text = await readFile(file, "utf8");
-    checkWritable(text, limits.comment);
-    if (isRevisionComment(text)) {
-      throw new IssueSpecError("El comentario de ronda no puede ser un comentario de revisión. Usa revision.", 1);
-    }
-    if (/^<!--\s*(ronda|cierre)/i.test(normalize(text).trim()) && !roundMark(text)) {
-      throw new IssueSpecError("La primera línea tiene que ser solo <!-- Ronda N -->, de 1 a 9, o <!-- Cierre -->. No se publica.", 1);
-    }
+    validateComment(text);
     await postComment(text);
     return `Issue #${number}: comentario publicado.`;
   }
@@ -668,7 +924,7 @@ async function execute(
   if (command === "reviews") {
     const accepted = parseLogins(options.accept);
     const since = options.solo ? await lastRevisionDate(accepted) : null;
-    if (api) return gitlabReviewNotes(api, number, await viewerLogin(), accepted, { solo: options.solo, since });
+    if (api) return gitlabReviewNotes(api, number, await viewerLogin(), accepted, { solo: options.solo, since, summary: options.summary });
     const prs = JSON.parse(await call(["pr", "list", ...repo, "--state", "open", "--json", "number,body,url,reviewDecision"])) || [];
     const pr = (Array.isArray(prs) ? prs : []).find((item) => closesIssue(item.body, number));
     if (!pr) throw new IssueSpecError("No hay una pull request abierta que cierre esta issue.", 1);
@@ -677,6 +933,10 @@ async function execute(
     const lineComments = await markResolved(pr.number, await listRendered(`pulls/${pr.number}/comments`));
     const recent = { reviews: newerThan(reviews, since), comments: newerThan(comments, since), lineComments };
     const screened = screenNotes(options.solo ? withoutBots(recent) : recent, await viewerLogin(), accepted);
+    if (options.summary) {
+      const askers = [...new Set(screened.notes.reviews.filter((review) => review.state === "CHANGES_REQUESTED").map(authorOf))];
+      return `${summaryLines(screened, options.solo ? [] : [`Piden cambios: ${askers.join(", ") || "nadie"}`])}\n`;
+    }
     return `${options.solo ? pendingLines(screened) : screenedLines(pr.reviewDecision, screened)}\n`;
   }
   if (command === "revision") {

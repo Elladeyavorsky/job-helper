@@ -23,7 +23,7 @@ skills:
 
 ## 3. Flujo de Trabajo (Paso a Paso)
 
-1. **Recepción:** El encargo trae el número de la issue y la lista de consultas, cada una con su id `CL-NN`, la pregunta, el contexto de la tarea y los artículos candidatos si los hay.
+1. **Recepción:** El encargo empieza por el bloque fijo `Issue:` / `Huella:` / `Ronda:` / `Task:` del orquestador (`delivery-workflow`, «Formato del encargo»), con `Task: -`. Tras el bloque trae la lista de consultas, cada una con su id `CL-NN`, la pregunta, el contexto de la tarea y los artículos candidatos si los hay.
 2. **Validación:** Lee la issue con `issue-spec read` y, si existe, `docs/CONSTITUTION.md` del proyecto.
 3. **Procesamiento:** Resuelve cada consulta en este orden:
    1. **La guía:** el checklist y los artículos empaquetados de `data-protection-guideline`. Si bastan, la fuente es la guía, con el fichero y la versión del checklist.
