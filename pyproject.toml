@@ -8,6 +8,7 @@ dependencies = [
     "jupyter>=1.1.1",
     "playwright>=1.65.2",
     "pydantic>=2.14.4",
+    "pyyaml>=6.0.4",
 ]
 
 [build-system]
@@ -77,10 +78,15 @@ ignore_imports = [
 ]
 unmatched_ignore_imports_alerting = "none"
 
+[[tool.importlinter.contracts]]
+name = "PyYAML y Pydantic fuera de domain y application"
+type = "forbidden"
+source_modules = ["job_helper.domain", "job_helper.application"]
+forbidden_modules = ["yaml", "pydantic"]
+
 [dependency-groups]
 dev = [
     "import-linter>=2.17",
     "pytest>=9.2.0",
-    "pyyaml>=6.0.4",
     "ruff>=0.17.6",
 ]
