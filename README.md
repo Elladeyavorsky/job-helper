@@ -111,7 +111,7 @@ Las ofertas que job-helper selecciona están en `offers.yaml`, en la raíz del r
 El fichero es un YAML cuya raíz es una lista, que puede estar vacía. Cada elemento es una oferta, un mapa con estas claves:
 
 - Obligatorias: `offer_id`, `url`, `title` y `company`, textos no vacíos, y `description`, un texto que puede estar vacío.
-- Opcionales: `location`, `modality` (`remote`, `hybrid` u `onsite`), `seniority`, `salary_min` y `salary_max` (números no negativos, con `salary_min` no mayor que `salary_max`), `contract_type`, `sector` y `required_languages` (lista de textos). Una clave opcional puede faltar o valer `null`.
+- Opcionales: `location`, `modality` (`remote`, `hybrid` u `onsite`), `seniority`, `salary_min` y `salary_max` (números no negativos sin separador de millares, como `32000` y no `32.000`, que YAML lee como 32.0; con `salary_min` no mayor que `salary_max`), `contract_type`, `sector` y `required_languages` (lista de textos). Una clave opcional puede faltar o valer `null`.
 
 ### Seleccionar las ofertas
 

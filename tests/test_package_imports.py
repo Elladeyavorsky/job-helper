@@ -31,6 +31,7 @@ import pytest
         "job_helper.infrastructure.storage.markdown_profile_source",
         "job_helper.infrastructure.storage.yaml_criteria_source",
         "job_helper.infrastructure.storage.yaml_keys",
+        "job_helper.infrastructure.storage.yaml_document",
         "job_helper.infrastructure.storage.offer_schema",
         "job_helper.infrastructure.storage.yaml_offer_source",
         "job_helper.composition",

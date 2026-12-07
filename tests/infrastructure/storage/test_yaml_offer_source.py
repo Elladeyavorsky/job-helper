@@ -231,6 +231,47 @@ def test_repeated_key(tmp_path: Path, old: str, new: str, field: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("change", "code", "field", "cause"),
+    [
+        (
+            lambda content: content[1].pop("url"),
+            "offer.missing",
+            "[1].url",
+            ValidationError,
+        ),
+        (_set(1, "extra", 1), "offer.unexpected", "[1].extra", ValidationError),
+        (
+            _set(1, "modality", "mixta"),
+            "offer.invalid",
+            "[1].modality",
+            ValidationError,
+        ),
+        (
+            lambda content: content[1].update(salary_min=40000, salary_max=30000),
+            "offer.unexpected",
+            "[1].title",
+            None,
+        ),
+    ],
+    ids=["missing", "unexpected", "invalid", "order"],
+)
+def test_repeated_key_order(
+    tmp_path: Path, change: Change, code: str, field: str, cause: type | None
+) -> None:
+    # Escenario 5: el esquema gana a la clave repetida y esta, a la regla de dominio.
+    content = _template()
+    change(content)
+    text = yaml.safe_dump(content, allow_unicode=True, sort_keys=False)
+    # La línea añadida repite `title` en la última oferta, la [1].
+    path = _write_text(tmp_path, text + "  title: Otro\n")
+
+    error = _load_error(path)
+
+    _assert_error(error, path, code, field)
+    assert isinstance(error.__cause__, cause or type(None))
+
+
+@pytest.mark.parametrize(
     ("key", "value", "field"),
     [
         *((key, "", key) for key in ("offer_id", "url", "title", "company")),

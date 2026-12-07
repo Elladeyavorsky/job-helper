@@ -3,7 +3,8 @@
 # puede omitir o dejar en null: la exclusión que la necesita no descarta la oferta.
 
 # Oferta con todas las claves.
-  # Obligatoria. Identificador de la oferta.
+  # Obligatoria. Identificador de la oferta. Si es de solo cifras, va entre
+  # comillas: "12345", no 12345.
 - offer_id: ejemplo-001
   # Obligatoria. Dirección de la oferta.
   url: https://empleo.example.com/ofertas/ejemplo-001
@@ -21,9 +22,11 @@
   modality: hybrid
   # Opcional. Nivel de experiencia.
   seniority: junior
-  # Opcional. Salario mínimo publicado, en euros brutos al año.
+  # Opcional. Salario mínimo publicado, en euros brutos al año, sin separador de
+  # millares: 32000, no 32.000.
   salary_min: 32000
-  # Opcional. Salario máximo publicado; no puede ser menor que salary_min.
+  # Opcional. Salario máximo publicado; no puede ser menor que salary_min. Sin
+  # separador de millares: 38000, no 38.000.
   salary_max: 38000
   # Opcional. Tipo de contrato.
   contract_type: indefinido
