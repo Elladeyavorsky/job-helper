@@ -1,6 +1,7 @@
 """Criterios de búsqueda, descarte y puntuación de ofertas."""
 
 from dataclasses import asdict, dataclass
+from enum import StrEnum
 
 from job_helper.domain.errors import fail
 from job_helper.domain.modality import Modality
@@ -92,6 +93,17 @@ class ModelGuidance:
     penalize: tuple[str, ...]
 
 
+class RubricAspect(StrEnum):
+    """Aspectos que se puntúan, en el orden de la rúbrica; sus claves son estables."""
+
+    ROLE_FIT = "role_fit"
+    STACK_FIT = "stack_fit"
+    SENIORITY = "seniority"
+    MODALITY_AND_LOCATION = "modality_and_location"
+    SALARY = "salary"
+    COMPANY_AND_SECTOR = "company_and_sector"
+
+
 @dataclass(frozen=True, kw_only=True)
 class Rubric:
     """Peso de cada aspecto en la puntuación, sobre 100."""
@@ -110,6 +122,10 @@ class Rubric:
                 fail("criteria", "invalid", field=name)
         if sum(weights.values()) != 100:
             fail("criteria", "total")
+
+    def weight(self, aspect: RubricAspect) -> int:
+        """Peso de ese aspecto."""
+        return getattr(self, aspect.value)
 
 
 @dataclass(frozen=True, kw_only=True)

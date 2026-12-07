@@ -1,6 +1,6 @@
 """Reglas de dominio de los criterios."""
 
-from dataclasses import FrozenInstanceError, replace
+from dataclasses import FrozenInstanceError, fields, replace
 
 import pytest
 
@@ -13,6 +13,7 @@ from job_helper.domain import (
     ModelGuidance,
     Preferences,
     Rubric,
+    RubricAspect,
     SalaryPreference,
     ScoringRules,
     Search,
@@ -151,6 +152,14 @@ def test_rubric_weight_cannot_be_negative() -> None:
 @pytest.mark.parametrize("role_fit", [29, 31])
 def test_rubric_must_sum_100(role_fit: int) -> None:
     _assert_rule(RUBRIC, {"role_fit": role_fit}, "criteria.total", None)
+
+
+def test_rubric_aspects_match_rubric_fields() -> None:
+    names = [field.name for field in fields(Rubric)]
+
+    assert [aspect.value for aspect in RubricAspect] == names
+    for aspect in RubricAspect:
+        assert RUBRIC.weight(aspect) == getattr(RUBRIC, aspect.value)
 
 
 def test_planned_searches_cannot_exceed_the_budget() -> None:

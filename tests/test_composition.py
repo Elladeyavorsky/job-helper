@@ -1,12 +1,18 @@
 """La raíz de composición, siempre con rutas explícitas o sin abrir nada."""
 
 import inspect
+import os
 from pathlib import Path
 
+import httpx
 import pytest
 
 from job_helper import composition
-from job_helper.application import DomainError, ProfileAndCriteriaCheck
+from job_helper.application import (
+    DomainError,
+    ProfileAndCriteriaCheck,
+    ScoredOffers,
+)
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 PROFILE_EXAMPLE = REPOSITORY_ROOT / "profile.example.md"
@@ -83,6 +89,85 @@ def test_select_offers_reports_missing_file(
     assert caught.value.source == str(paths[argument])
 
 
+@pytest.mark.parametrize(
+    ("environ", "model", "base_url"),
+    [
+        ({}, "llama3.2", "http://localhost:11434"),
+        (
+            {"OLLAMA_MODEL": "", "OLLAMA_BASE_URL": ""},
+            "llama3.2",
+            "http://localhost:11434",
+        ),
+        (
+            {"OLLAMA_MODEL": "   ", "OLLAMA_BASE_URL": " \t\n"},
+            "llama3.2",
+            "http://localhost:11434",
+        ),
+        (
+            {"OLLAMA_MODEL": "otro", "OLLAMA_BASE_URL": "http://127.0.0.1:9999"},
+            "otro",
+            "http://127.0.0.1:9999",
+        ),
+        (
+            {"OLLAMA_MODEL": " otro ", "OLLAMA_BASE_URL": " http://127.0.0.1:9999\n"},
+            "otro",
+            "http://127.0.0.1:9999",
+        ),
+    ],
+)
+def test_read_ollama_settings(
+    environ: dict[str, str], model: str, base_url: str
+) -> None:
+    # Escenario 16 y CB-08
+    assert composition.read_ollama_settings(environ) == composition.OllamaSettings(
+        model=model, base_url=base_url
+    )
+
+
+def test_score_offers_uses_environment_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # RF-08
+    created: list[dict[str, str]] = []
+    monkeypatch.setattr(
+        composition, "OllamaOfferScorer", lambda **kwargs: created.append(kwargs)
+    )
+
+    composition.build_score_offers(
+        profile_path=PROFILE_EXAMPLE,
+        criteria_path=CRITERIA_EXAMPLE,
+        offers_path=OFFERS_EXAMPLE,
+        environ={"OLLAMA_MODEL": "otro", "OLLAMA_BASE_URL": "http://127.0.0.1:9999"},
+    )
+
+    assert created == [{"model": "otro", "base_url": "http://127.0.0.1:9999"}]
+
+
+def test_score_offers_without_offers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Escenario 17 y CB-01
+    def no_network(self: object, request: httpx.Request) -> httpx.Response:
+        raise AssertionError("no debe llamar al modelo")
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", no_network)
+    profile = tmp_path / "profile.md"
+    criteria = tmp_path / "criteria.yaml"
+    offers = tmp_path / "offers.yaml"
+    profile.write_bytes(PROFILE_EXAMPLE.read_bytes())
+    criteria.write_bytes(CRITERIA_EXAMPLE.read_bytes())
+    offers.write_text("[]\n", encoding="utf-8")
+
+    scored = composition.build_score_offers(
+        profile_path=profile,
+        criteria_path=criteria,
+        offers_path=offers,
+        environ={},
+    ).execute()
+
+    assert scored == ScoredOffers(best=(), unscored=())
+
+
 def test_default_paths() -> None:
     parameters = inspect.signature(
         composition.build_check_profile_and_criteria
@@ -95,3 +180,10 @@ def test_default_paths() -> None:
 
     assert parameters["offers_path"].default == REPOSITORY_ROOT / "offers.yaml"
     assert parameters["criteria_path"].default == REPOSITORY_ROOT / "criteria.yaml"
+
+    parameters = inspect.signature(composition.build_score_offers).parameters
+
+    assert parameters["profile_path"].default == REPOSITORY_ROOT / "profile.md"
+    assert parameters["criteria_path"].default == REPOSITORY_ROOT / "criteria.yaml"
+    assert parameters["offers_path"].default == REPOSITORY_ROOT / "offers.yaml"
+    assert parameters["environ"].default is os.environ
