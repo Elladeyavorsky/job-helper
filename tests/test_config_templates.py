@@ -11,6 +11,9 @@ import yaml
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*$", re.MULTILINE)
+MODALITIES = {"remote", "hybrid", "onsite"}
+# Anula el fichero de exclusiones global para que no decida el resultado.
+CHECK_IGNORE = ["git", "-c", "core.excludesFile=/dev/null", "check-ignore"]
 
 
 def _sections(markdown: str, level: int) -> list[tuple[str, str]]:
@@ -50,14 +53,28 @@ def _assert_types(mapping: object, path: str, types: dict[str, type]) -> None:
 
 
 def _check_ignore(path: str, *options: str) -> int:
-    """Código de `git check-ignore`: 0 si la ruta se ignora y 1 si no.
-
-    Anula el fichero de exclusiones global para que no decida el resultado.
-    """
-    command = ["git", "-c", "core.excludesFile=/dev/null", "check-ignore", "--quiet"]
+    """Código de `git check-ignore`: 0 si la ruta se ignora y 1 si no."""
     return subprocess.run(
-        [*command, *options, path], cwd=REPOSITORY_ROOT, check=False
+        [*CHECK_IGNORE, "--quiet", *options, path], cwd=REPOSITORY_ROOT, check=False
     ).returncode
+
+
+def _ignore_source(path: str) -> str | None:
+    """Fichero de la regla que ignora la ruta, o None si ninguna la ignora."""
+    result = subprocess.run(
+        [*CHECK_IGNORE, "-v", path],
+        cwd=REPOSITORY_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode == 1:
+        return None
+    assert result.returncode == 0, result.stderr
+    # Formato: <origen>:<línea>:<patrón>\t<ruta>
+    source, _, pattern = result.stdout.split("\t")[0].split(":", 2)
+    # Con -v, git sale con 0 también si decide una negación, que no ignora.
+    return None if pattern.startswith("!") else source
 
 
 def test_profile_example_has_sections() -> None:
@@ -195,15 +212,26 @@ def test_criteria_example_salary_range() -> None:
 
 def test_criteria_example_modality_vocabulary() -> None:
     criteria = _load_criteria()
-    vocabulary = set(criteria["preferences"]["modalities"])
 
-    assert {search["modality"] for search in criteria["searches"]} <= vocabulary
-    assert set(criteria["exclusions"]["modalities"]) <= vocabulary
+    assert {search["modality"] for search in criteria["searches"]} <= MODALITIES
+    assert set(criteria["preferences"]["modalities"]) <= MODALITIES
+    assert set(criteria["exclusions"]["modalities"]) <= MODALITIES
+
+
+def test_criteria_example_searches_fit_limit() -> None:
+    criteria = _load_criteria()
+    pairs = sum(
+        len(search["roles"]) * len(search["locations"])
+        for search in criteria["searches"]
+    )
+
+    assert pairs <= criteria["limits"]["max_searches"]
 
 
 def test_git_ignores_real_files() -> None:
     for name in ("profile.md", "criteria.yaml"):
-        assert _check_ignore(name) == 0, f"git no ignora {name}"
+        source = _ignore_source(name)
+        assert source == ".gitignore", f"{name}: origen de la regla {source}"
 
 
 def test_git_does_not_ignore_templates() -> None:
