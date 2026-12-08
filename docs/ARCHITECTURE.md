@@ -53,7 +53,7 @@ Clases que reciben sus dependencias por constructor, con argumentos solo por nom
 ## Errores de dominio
 
 - Cómo se entregan (excepciones o valores de error): excepciones, la forma natural de Python (R-ERR-05).
-- Dónde vive el catálogo: `src/job_helper/domain/errors.py`, con la fábrica única `domain_error` y el atajo `fail`. Cada `DomainError` lleva `kind`, `code` (`etiqueta.razón`), `source` (el fichero; en `model.unreachable`, la dirección de Ollama sin credenciales; en `model.not_installed`, el modelo; en `model.invalid` y `score.*`, vacío) y `field` (el campo, la sección, el aspecto o la variable de entorno); su texto nombra `source` y el campo y nunca un valor de los ficheros ni de la respuesta del modelo. La infraestructura traduce los fallos de lectura, de validación y de Ollama a estos códigos y conserva la causa.
+- Dónde vive el catálogo: `src/job_helper/domain/errors.py`, con la fábrica única `domain_error` y el atajo `fail`. Cada `DomainError` lleva `kind`, `code` (`etiqueta.razón`), `source` (el fichero; en `model.unreachable`, la dirección de Ollama sin credenciales; en `model.not_installed`, el modelo; en `model.invalid` y `score.*`, vacío) y `field` (el campo, la sección, el aspecto o la variable de entorno); su texto nombra `source` y el campo y nunca un valor de los ficheros ni de la respuesta del modelo. La infraestructura traduce los fallos de lectura, de validación y de Ollama a estos códigos y conserva la causa, salvo en `model.invalid` (ver «Excepciones y decisiones»).
 - `kind` además de VALIDATION, NOT_FOUND y CONFLICT: UNAVAILABLE, para un servicio externo que no responde (`model.unreachable`).
 - Qué se hace fuera del dominio (protocolo, logs, trazabilidad): Por decidir con el primer notebook.
 
@@ -82,3 +82,4 @@ Cualquier salto de un INV o desviación de un DEBERÍA se registra aquí.
 | --- | --- | --- | --- |
 | 2026-12-01 | R-EST-06 | import-linter se ejecuta en local; el proyecto no tiene integración continua. | Proyecto personal sin CI. |
 | 2026-12-01 | R-PRE-04 | La restricción de `notebooks/*.ipynb` en la tabla «Framework» se revisa a mano. | import-linter solo analiza paquetes Python, no ficheros `.ipynb`. |
+| 2026-12-08 | R-ERR-03 | `model.invalid` de `OLLAMA_BASE_URL` sale sin causa: ni `__cause__` ni `__context__`. | La excepción de `urllib.parse` copia en su texto trozos de la dirección, que pueden incluir la contraseña (R-ERR-04). |

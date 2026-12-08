@@ -32,6 +32,9 @@ _REASONS = {
     "extra_forbidden": "unexpected",
 }
 
+# Tokens de contexto que se piden a Ollama para que quepan perfil y oferta.
+_CONTEXT_TOKENS = 8192
+
 
 def create_chat_model(*, model: str, base_url: str) -> ChatOllama:
     """Crea el modelo de chat sin conectarse."""
@@ -39,6 +42,7 @@ def create_chat_model(*, model: str, base_url: str) -> ChatOllama:
         model=model,
         base_url=_require_http_address(base_url),
         temperature=0,
+        num_ctx=_CONTEXT_TOKENS,
         format=ScoringAnswer.model_json_schema(),
         # Ni los proxies del entorno ni una redirección sacan la petición de
         # la dirección configurada.
@@ -104,19 +108,25 @@ def _require_http_address(base_url: str) -> str:
     """Devuelve la dirección sin espacios alrededor, o falla si no es válida.
 
     `langchain-ollama` descarta en silencio una dirección que no entiende y el
-    cliente usa entonces `OLLAMA_HOST` o la dirección local por defecto.
+    cliente usa entonces `OLLAMA_HOST` o la dirección local por defecto. Con una
+    ruta, Ollama responde 404 como si el modelo no estuviera instalado.
     """
     address = base_url.strip()
     try:
         parts = urlsplit(address)
-        # Leer `port` falla si no es un número o pasa de 65535.
+        # Leer `port` falla si no es un número o pasa de 65535. Una contraseña
+        # con `/`, `?` o `#` sin codificar deja su `@` fuera del host.
         valid = (
             parts.scheme in ("http", "https")
             and bool(parts.hostname)
             and parts.port != 0
+            and parts.path in ("", "/")
+            and "@" not in parts.query + parts.fragment
         )
-    except ValueError as error:
-        fail("model", "invalid", field="OLLAMA_BASE_URL", cause=error)
+    except ValueError:
+        valid = False
+    # Sin causa y fuera del `except`: la excepción de `urllib.parse` copia en su
+    # texto trozos de la dirección, y con ellos la contraseña.
     if not valid:
         fail("model", "invalid", field="OLLAMA_BASE_URL")
     return address

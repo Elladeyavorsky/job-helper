@@ -86,7 +86,7 @@ def _preferences_text(preferences: Preferences) -> str:
     own_product = "sí" if preferences.prefers_own_product else "no"
     lines = (
         ("Niveles", _joined(preferences.levels)),
-        ("Modalidades", _joined(preferences.modalities)),
+        ("Modalidades (de más a menos preferida)", _ranked(preferences.modalities)),
         ("Lugares para híbrido", _joined(preferences.hybrid_locations)),
         ("Salario mínimo (euros brutos al año)", f"{preferences.salary.minimum:.0f}"),
         ("Salario deseado (euros brutos al año)", f"de {low:.0f} a {high:.0f}"),
@@ -134,6 +134,12 @@ def _offer_text(offer: Offer) -> str:
 
 def _joined(values: Sequence[str]) -> str:
     return ", ".join(values) or "sin preferencia"
+
+
+def _ranked(values: Sequence[str]) -> str:
+    return _joined(
+        [f"{position}. {value}" for position, value in enumerate(values, start=1)]
+    )
 
 
 def _amount(value: float | None) -> str | None:

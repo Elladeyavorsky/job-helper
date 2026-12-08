@@ -1,7 +1,9 @@
 """Petición al modelo: qué datos lleva y cuáles deja fuera."""
 
 import re
+from dataclasses import replace
 
+import pytest
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from job_helper.domain import (
@@ -127,6 +129,34 @@ def test_messages_contain_inputs() -> None:
         "matiz-dos",
     ):
         assert value in user.content
+
+
+def _modalities_line(modalities: tuple[Modality, ...]) -> str:
+    criteria = _criteria()
+    preferences = replace(criteria.preferences, modalities=modalities)
+    text = _text(replace(criteria, preferences=preferences))
+    (line,) = [line for line in text.splitlines() if line.startswith("- Modalidades")]
+    return line
+
+
+@pytest.mark.parametrize(
+    "modalities",
+    [(Modality.HYBRID, Modality.REMOTE), (Modality.REMOTE, Modality.HYBRID)],
+)
+def test_modalities_are_numbered_by_preference(
+    modalities: tuple[Modality, ...],
+) -> None:
+    # Escenario 2 y RF-02 de la revisión
+    label, value = _modalities_line(modalities).split(": ", 1)
+
+    assert "de más a menos preferida" in label
+    first, second = (modality.value for modality in modalities)
+    assert re.findall(r"(\d+)\. (\w+)", value) == [("1", first), ("2", second)]
+
+
+def test_no_modalities_means_no_preference() -> None:
+    # RF-02
+    assert _modalities_line(()).endswith(": sin preferencia")
 
 
 def test_missing_data_rule_changes_the_request() -> None:

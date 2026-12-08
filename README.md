@@ -164,7 +164,7 @@ uv run python -c "from job_helper.composition import build_score_offers; print(b
 
 La entrada son ofertas ya seleccionadas: la puntuación no aplica las exclusiones ni quita duplicadas, y puntúa cada oferta del fichero en su orden, también las repetidas. `limits.max_offers_opened` no la limita. Sin ofertas, devuelve los dos grupos vacíos sin llamar al modelo.
 
-Para cada oferta, el modelo da una nota entera de 0 a 100 y un motivo breve a cada aspecto de la rúbrica: `role_fit`, `stack_fit`, `seniority`, `modality_and_location`, `salary` y `company_and_sector`. La petición lleva el perfil, la oferta, `preferences`, `model_guidance.penalize`, `rules.missing_data_does_not_penalize` y qué mide cada aspecto; no lleva los pesos ni `fit_threshold`. El modelo trabaja con temperatura 0 y con la forma de la respuesta fijada por un esquema JSON.
+Para cada oferta, el modelo da una nota entera de 0 a 100 y un motivo breve a cada aspecto de la rúbrica: `role_fit`, `stack_fit`, `seniority`, `modality_and_location`, `salary` y `company_and_sector`. La petición lleva el perfil, la oferta, `preferences`, `model_guidance.penalize`, `rules.missing_data_does_not_penalize` y qué mide cada aspecto; no lleva los pesos ni `fit_threshold`. Las modalidades de `preferences` llegan numeradas de más a menos preferida, en el orden de `criteria.yaml`. El modelo trabaja con temperatura 0, con un contexto de 8192 tokens y con la forma de la respuesta fijada por un esquema JSON.
 
 El total de una oferta es la suma de peso × nota de cada aspecto, dividida entre 100: queda entre 0 y 100 y no se redondea. Un aspecto con peso 0 se puntúa y no suma. Las mejores son las ofertas con total mayor o igual que `limits.fit_threshold`, de mayor a menor total y, a igual total, en el orden del fichero. Son como mucho 5, un límite fijo que no se configura, y pueden ser menos o ninguna.
 
@@ -180,12 +180,12 @@ Si la respuesta del modelo para una oferta no es válida, se pide otra vez, una 
 | `score.malformed` | `VALIDATION` | La respuesta no es texto o no es JSON, también si trae texto alrededor del JSON. | Vacíos. |
 | `score.missing` | `VALIDATION` | Falta un aspecto, o su nota o su motivo. | `field`: el aspecto, o el aspecto y la clave, como `salary.score`. |
 | `score.unexpected` | `VALIDATION` | Sobra una clave. | `field`: el aspecto que la contiene, o vacío si sobra en la raíz. El nombre de la clave no aparece. |
-| `score.invalid` | `VALIDATION` | La respuesta es JSON pero no es un objeto, como `[]`; un aspecto no es un objeto; una nota no es un entero de 0 a 100 (también un decimal o un número entre comillas), o un motivo está vacío. | `field`: vacío si la respuesta no es un objeto, el aspecto si el aspecto no es un objeto, o el aspecto y la clave, como `salary.reason`. |
+| `score.invalid` | `VALIDATION` | La respuesta es JSON pero no es un objeto, como `[]`; un aspecto no es un objeto; una nota no es un entero de 0 a 100 (también un decimal o un número entre comillas), o un motivo no es texto o está vacío. | `field`: vacío si la respuesta no es un objeto, el aspecto si el aspecto no es un objeto, o el aspecto y la clave, como `salary.reason`. |
 | `model.unreachable` | `UNAVAILABLE` | Ollama no responde en la dirección configurada. | `source`: la dirección, sin usuario ni contraseña. |
 | `model.not_installed` | `NOT_FOUND` | El modelo no está instalado en Ollama. | `source`: el modelo. |
 | `model.invalid` | `VALIDATION` | `OLLAMA_BASE_URL` no tiene una forma válida. | `field`: `OLLAMA_BASE_URL`. La dirección no aparece. |
 
-`UNAVAILABLE` es el `kind` de los fallos de un servicio que no responde. Los mensajes de error no copian el texto del perfil, de las ofertas ni de la respuesta del modelo, y el error que traduce un fallo conserva su causa.
+`UNAVAILABLE` es el `kind` de los fallos de un servicio que no responde. Los mensajes de error no copian el texto del perfil, de las ofertas ni de la respuesta del modelo, y el error que traduce un fallo conserva su causa, salvo `model.invalid`: esa causa podría copiar la dirección, con su usuario y su contraseña.
 
 #### Configurar Ollama
 
@@ -201,7 +201,7 @@ uv run --env-file .env python -c "from job_helper.composition import build_score
 OLLAMA_MODEL=llama3.2 uv run python -c "from job_helper.composition import build_score_offers; print(build_score_offers().execute())"
 ```
 
-`OLLAMA_BASE_URL` es una dirección `http` o `https` con host y, si lleva puerto, un entero de 1 a 65535; puede llevar usuario y contraseña. Otra forma, como `localhost:11434` sin esquema, otro esquema o un puerto no válido, hace fallar `build_score_offers` con `model.invalid` antes de enviar nada. La dirección no se completa ni se cambia por otra, tampoco por la de `OLLAMA_HOST`.
+`OLLAMA_BASE_URL` es una dirección `http` o `https` con host y, si lleva puerto, un entero de 1 a 65535; no lleva ruta, aunque admite una `/` final. Puede llevar usuario y contraseña; si contienen `/`, `?` o `#`, van codificados como `%2F`, `%3F` y `%23`, porque sin codificar dejan su `@` fuera del host. `build_score_offers` falla con `model.invalid` antes de enviar nada si la dirección no tiene esquema, como `localhost:11434`, o tiene otro; si no tiene host; si el puerto no es válido; si lleva una ruta como `/api`, o si tiene un `@` en la consulta o en el fragmento. Una consulta o un fragmento sin `@`, como `?x=1`, se acepta, pero el cliente de Ollama lo descarta al leer la dirección: las peticiones salen sin consulta ni fragmento. La dirección no se completa ni se cambia por otra, tampoco por la de `OLLAMA_HOST`.
 
 Las peticiones solo van a la dirección de `OLLAMA_BASE_URL`: no usan los proxies del entorno, no siguen redirecciones y llevan desactivado el trazado de LangSmith aunque el entorno lo active. El código no envía el perfil ni las ofertas a ningún otro servicio. Lo que Ollama haga con ellos depende del modelo: uno de la nube de Ollama, como los terminados en `-cloud`, los reenvía fuera del ordenador, y el código no lo impide.
 

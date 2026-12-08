@@ -5,6 +5,8 @@ transporte de httpx.
 """
 
 import json
+import re
+import traceback
 from collections.abc import Callable
 from typing import Any
 
@@ -310,12 +312,13 @@ def test_other_error_is_not_translated(error: Exception) -> None:
 
 
 def test_create_chat_model() -> None:
-    # Escenario 15 y RNF-06
+    # Escenario 15 y RNF-06; escenario 1 y RF-01 de la revisión
     chat_model = create_chat_model(model=MODEL, base_url=BASE_URL)
 
     assert chat_model.model == MODEL
     assert chat_model.base_url == BASE_URL
     assert chat_model.temperature == 0
+    assert chat_model.num_ctx == 8192
     assert chat_model.format == ScoringAnswer.model_json_schema()
 
 
@@ -328,7 +331,7 @@ def test_schema_requires_every_aspect() -> None:
 
 
 def test_request_goes_only_to_configured_address(transport) -> None:
-    # RNF-04 y RNF-06, con el cliente real
+    # RNF-04 y RNF-06; escenario 1 y RF-01 de la revisión, con el cliente real
     requests = transport()
 
     with pytest.raises(DomainError) as caught:
@@ -340,6 +343,7 @@ def test_request_goes_only_to_configured_address(transport) -> None:
     body = json.loads(requests[0].content)
     assert body["model"] == MODEL
     assert body["options"]["temperature"] == 0
+    assert body["options"]["num_ctx"] == 8192
     assert body["format"] == ScoringAnswer.model_json_schema()
 
 
@@ -367,11 +371,28 @@ def test_redirect_is_not_followed(transport) -> None:
     assert [request.url.host for request in requests] == ["ollama.invalid"]
 
 
-def test_environment_proxies_are_ignored() -> None:
-    # RNF-04
-    chat_model = create_chat_model(model=MODEL, base_url=BASE_URL)
+@pytest.mark.parametrize("base_url", [BASE_URL, "https://ollama.invalid:11434"])
+def test_environment_proxies_are_ignored(
+    monkeypatch: pytest.MonkeyPatch, base_url: str
+) -> None:
+    # RNF-04; escenario 5 y RNF-02 de la revisión
+    for name in ("HTTP_PROXY", "HTTPS_PROXY"):
+        monkeypatch.setenv(name, "http://proxy.invalid:3128")
+        monkeypatch.setenv(name.lower(), "http://proxy.invalid:3128")
+    for name in ("NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    url = httpx.URL(f"{base_url}/api/chat")
 
-    assert chat_model.client_kwargs["trust_env"] is False
+    # El cliente `httpx` que el cliente de `ollama` usa para la petición. Ni
+    # `ollama` ni `httpx` lo exponen, ni el transporte que elige para una URL.
+    client = create_chat_model(model=MODEL, base_url=base_url)._client._client
+
+    assert isinstance(client, httpx.Client)
+    assert client.trust_env is False
+    assert client._transport_for_url(url) is client._transport
+    # Control: con este entorno, un cliente que sí confía en él usa el proxy.
+    with httpx.Client() as trusting:
+        assert trusting._transport_for_url(url) is not trusting._transport
 
 
 def test_langsmith_tracing_is_off_during_the_call() -> None:
@@ -407,6 +428,14 @@ def test_never_talks_to_another_address(
     assert {request.url.host for request in requests} <= {"ollama.invalid"}
 
 
+CREATE_IDS = ["scorer", "scorer-with-chat-model", "chat-model"]
+CREATE = [
+    lambda url: _scorer(base_url=url),
+    lambda url: _scorer(FakeListChatModel(responses=[]), base_url=url),
+    lambda url: create_chat_model(model=MODEL, base_url=url),
+]
+
+
 @pytest.mark.parametrize(
     "base_url",
     [
@@ -420,24 +449,24 @@ def test_never_talks_to_another_address(
         "http://ollama.invalid:0",
         "http://ollama.invalid:65536",
         "http://[::1",
+        "http://ollama.invalid:11434/v1",
+        "http://ollama.invalid:11434/api",
+        "http://ollama.invalid:11434/v1/",
+        "http://ollama.invalid:11434//",
+        "https://ollama.invalid/v1",
+        "http://ollama.invalid:11434?q=a@b",
+        "http://ollama.invalid:11434/#a@b",
+        "http://ollama.invalid:11434/a@b",
     ],
 )
-@pytest.mark.parametrize(
-    "create",
-    [
-        lambda url: _scorer(base_url=url),
-        lambda url: _scorer(FakeListChatModel(responses=[]), base_url=url),
-        lambda url: create_chat_model(model=MODEL, base_url=url),
-    ],
-    ids=["scorer", "scorer-with-chat-model", "chat-model"],
-)
+@pytest.mark.parametrize("create", CREATE, ids=CREATE_IDS)
 def test_invalid_base_url_is_rejected(
     transport,
     monkeypatch: pytest.MonkeyPatch,
     create: Callable[[str], object],
     base_url: str,
 ) -> None:
-    # Escenario 21 y RF-11
+    # Escenario 21 y RF-11; escenario 3, RF-05, CB-02 y CB-03 de la revisión
     monkeypatch.setenv("OLLAMA_HOST", "http://otro.invalid:11434")
     requests = transport()
 
@@ -448,6 +477,57 @@ def test_invalid_base_url_is_rejected(
     assert caught.value.field == "OLLAMA_BASE_URL"
     assert caught.value.source is None
     assert base_url not in str(caught.value)
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+    assert requests == []
+
+
+@pytest.mark.parametrize(
+    "password",
+    [
+        # `/`, `?` y `#` tras letras: el puerto no es un número.
+        "Wv8Jm3/Zq9Xk7",
+        "Wv8Jm3?Zq9Xk7",
+        "Wv8Jm3#Zq9Xk7",
+        # Tras cifras: el puerto es válido y el `@` queda fuera del host.
+        "48213/Zq9Xk7",
+        "48213?Zq9Xk7",
+        "48213#Zq9Xk7",
+        # Como primer carácter: el puerto queda vacío.
+        "/Zq9Xk7",
+        "?Zq9Xk7",
+        "#Zq9Xk7",
+        # Con un `@` antes del separador.
+        "Wv8Jm3@Hs5Tn2/Zq9Xk7",
+    ],
+)
+@pytest.mark.parametrize("create", CREATE, ids=CREATE_IDS)
+def test_unencoded_password_is_rejected_without_trace(
+    transport,
+    monkeypatch: pytest.MonkeyPatch,
+    create: Callable[[str], object],
+    password: str,
+) -> None:
+    # Escenario 4, RF-04 y RF-05
+    monkeypatch.setenv("OLLAMA_HOST", "http://otro.invalid:11434")
+    requests = transport()
+
+    # En otra línea: la traza copia la línea de la llamada.
+    base_url = f"http://usuario:{password}@ollama.invalid:11434"
+    with pytest.raises(DomainError) as caught:
+        create(base_url)
+
+    error = caught.value
+    assert error.code == "model.invalid"
+    assert error.field == "OLLAMA_BASE_URL"
+    assert error.source is None
+    assert error.__cause__ is None
+    assert error.__context__ is None
+    formatted = "".join(traceback.format_exception(error))
+    pieces = [piece for piece in re.split(r"[/?#@]", password) if piece]
+    for piece in [*pieces, "usuario", "ollama.invalid"]:
+        assert piece not in str(error)
+        assert piece not in formatted
     assert requests == []
 
 
@@ -461,12 +541,16 @@ def test_invalid_base_url_is_rejected(
         "https://ollama.invalid:11434",
         "http://usuario:clave@ollama.invalid:11434",
         "  http://ollama.invalid:11434 \n",
+        "http://ollama.invalid:11434/",
+        "http://usuario:cla%2Fve@ollama.invalid:11434",
+        "http://usuario:cla%3Fve@ollama.invalid:11434",
+        "http://usuario:cla%23ve@ollama.invalid:11434",
     ],
 )
 def test_valid_base_url_is_accepted(
     transport, monkeypatch: pytest.MonkeyPatch, base_url: str
 ) -> None:
-    # Escenario 21, CB-08 y CB-09, con el cliente real
+    # Escenario 21, CB-08 y CB-09; CB-01 y RNF-03 de la revisión, con el cliente real
     monkeypatch.setenv("OLLAMA_HOST", "http://otro.invalid:11434")
     requests = transport()
 
@@ -478,4 +562,9 @@ def test_valid_base_url_is_accepted(
 
     assert caught.value.code == "model.unreachable"
     assert "clave" not in str(caught.value)
-    assert [request.url.host for request in requests] == ["ollama.invalid"]
+    assert "usuario" not in str(caught.value)
+    assert "@" not in caught.value.source
+    assert "ve@" not in str(caught.value)
+    assert [(request.url.host, request.url.path) for request in requests] == [
+        ("ollama.invalid", "/api/chat")
+    ]
