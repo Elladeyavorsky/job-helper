@@ -16,7 +16,7 @@ Existe:
 - Tests del dominio y de los casos de uso, que construyen sus datos en memoria, y tests de los tres cargadores y de la raíz de composición, que usan las plantillas y copias modificadas en un directorio temporal. Ninguno lee los ficheros reales.
 - Tests del adaptador `ai/`, que usan un modelo de chat falso de LangChain o el cliente real de Ollama con el transporte de httpx sustituido, que responde, no conecta, agota la espera o corta la respuesta sin abrir ninguna conexión. La suite pasa sin Ollama arrancado.
 - Tests que importan el paquete y sus capas, que comprueban la estructura de las plantillas y que git ignora los ficheros reales, y que comprueban las dependencias y los contratos de fronteras de `pyproject.toml`.
-- Tests del notebook, que lo leen sin ejecutarlo: comprueban que se guarda sin salidas, qué importa de `job_helper`, que carga `.env` y crea el caso de uso con la raíz de composición, y que git no lo ignora.
+- Tests del notebook, que lo leen sin ejecutarlo: comprueban que se guarda sin salidas y con el formato que escribe Jupyter, qué importa de `job_helper`, que carga `.env` y crea el caso de uso con la raíz de composición, y que git no lo ignora.
 - Los contratos de import-linter que protegen las fronteras entre capas, dejan LangChain y el cliente de Ollama dentro del adaptador `ai/` y PyYAML y Pydantic fuera del dominio y la aplicación.
 
 Previsto:
@@ -227,7 +227,7 @@ Carga el perfil, los criterios y las ofertas, en ese orden, y separa las ofertas
 
 ### Usar el notebook
 
-`notebooks/select_and_score_offers.ipynb` ejecuta `build_select_and_score_offers` y muestra su resultado. Necesita `profile.md`, `criteria.yaml` y `offers.yaml` en la raíz del repositorio y Ollama arrancado con el modelo instalado. Carga `.env` de la raíz del repositorio, así que no hace falta `--env-file`, y no sustituye las variables que ya tiene el entorno del proceso.
+`notebooks/select_and_score_offers.ipynb` ejecuta `build_select_and_score_offers` y muestra su resultado. Necesita `profile.md`, `criteria.yaml` y `offers.yaml` en la raíz del repositorio y Ollama arrancado con el modelo instalado. Carga `.env` de la raíz del repositorio, así que no hace falta `--env-file`, y no sustituye las variables que ya tiene el entorno del proceso. Con el kernel abierto, una variable que se añade a `.env` y que el kernel aún no tiene entra al volver a ejecutar la celda que carga `.env` y las que le siguen. Una variable ya cargada conserva su valor aunque se cambie o se borre en `.env`, hasta que se reinicia el kernel y se vuelven a ejecutar las celdas.
 
 Para abrirlo en el navegador y ejecutar sus celdas en orden:
 
@@ -251,13 +251,19 @@ El notebook muestra cuatro listas con título, una por grupo del resultado, y «
 
 Si la ejecución lanza `DomainError`, como un error de carga de los ficheros o un `model.*`, el notebook muestra el texto del error, sin traza, y no muestra las listas. Cualquier otro error sube con la traza de Python. El notebook no filtra, ordena ni calcula: solo carga `.env`, llama a la raíz de composición y muestra los campos del resultado.
 
-El notebook se versiona sin salidas ni números de ejecución. Después de ejecutarlo en Jupyter Lab, y antes de guardarlo en git, se borran con:
+El notebook se versiona sin salidas ni números de ejecución, con el formato que escribe Jupyter y con la versión de Python con la que se guardó en `language_info.version`. Con un kernel de esa versión, ejecutarlo y borrar después las salidas lo deja igual que el versionado; con otra versión, cambia `language_info.version`. Después de ejecutarlo en Jupyter Lab, y antes de guardarlo en git, las salidas se borran con:
 
 ```sh
 uv run jupyter nbconvert --clear-output --inplace notebooks/select_and_score_offers.ipynb
 ```
 
-Si un notebook de `notebooks/` se guarda con salidas o con número de ejecución, `uv run pytest` falla y nombra el notebook y la celda.
+Si no se ha cambiado el código del notebook, una ejecución, con su cambio de `language_info.version` si lo hay, se descarta con el comando siguiente. Devuelve el fichero a lo que tiene el índice de git: descarta todos los cambios no añadidos con `git add`, también los que no son de la ejecución, y conserva los añadidos:
+
+```sh
+git restore notebooks/select_and_score_offers.ipynb
+```
+
+Si un notebook de `notebooks/` se guarda con salidas o con número de ejecución, `uv run pytest` falla y nombra el notebook y la celda. También falla, y nombra el notebook, si el fichero no tiene el formato que escribe Jupyter.
 
 ## Límites del uso de LinkedIn
 

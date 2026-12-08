@@ -5,6 +5,7 @@ import json
 import subprocess
 from pathlib import Path
 
+import nbformat
 import pytest
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -31,6 +32,24 @@ def _saved_outputs(directory: Path) -> list[str]:
         for name, cell in _code_cells(path)
         if cell.get("outputs") or cell.get("execution_count") is not None
     ]
+
+
+def _not_in_nbformat_layout(directory: Path) -> list[str]:
+    """Nombra los notebooks que no coinciden con lo que escribe nbformat."""
+    names = []
+    for path in sorted(directory.rglob("*.ipynb")):
+        if ".ipynb_checkpoints" in path.parts:
+            continue
+        text = path.read_text(encoding="utf-8")
+        try:
+            notebook = nbformat.reads(text, as_version=4)
+        except nbformat.reader.NotJSONError:
+            names.append(f"{path.relative_to(directory)}: no es JSON válido")
+            continue
+        # `nbformat.write` añade el salto de línea final que `writes` no pone.
+        if text != nbformat.writes(notebook) + "\n":
+            names.append(str(path.relative_to(directory)))
+    return names
 
 
 def _nodes() -> list[ast.AST]:
@@ -86,6 +105,38 @@ def test_output_check_detects_saved_outputs(
     )
 
     assert _saved_outputs(tmp_path) == ["con_salidas.ipynb: celda guardada"]
+
+
+def test_notebooks_use_nbformat_layout() -> None:
+    # Escenario 1 de la revisión, RF-01 y RF-03
+    assert NOTEBOOK.is_file()
+    assert _not_in_nbformat_layout(NOTEBOOKS) == []
+
+
+def test_layout_check_detects_unsorted_keys(tmp_path: Path) -> None:
+    # Escenario 2 de la revisión y RF-03
+    cell = {
+        "cell_type": "code",
+        "id": "celda",
+        "metadata": {},
+        "execution_count": None,
+        "outputs": [],
+        "source": [],
+    }
+    notebook = {"cells": [cell], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}
+    # Los dos ficheros solo difieren en el orden de las claves.
+    for name, sort_keys in (("ordenado.ipynb", True), ("desordenado.ipynb", False)):
+        text = json.dumps(notebook, indent=1, sort_keys=sort_keys) + "\n"
+        (tmp_path / name).write_text(text, encoding="utf-8")
+
+    assert _not_in_nbformat_layout(tmp_path) == ["desordenado.ipynb"]
+
+
+def test_layout_check_names_invalid_json(tmp_path: Path) -> None:
+    # CB-02 de la revisión
+    (tmp_path / "roto.ipynb").write_text("{", encoding="utf-8")
+
+    assert _not_in_nbformat_layout(tmp_path) == ["roto.ipynb: no es JSON válido"]
 
 
 def test_notebook_imports_only_application_and_composition() -> None:

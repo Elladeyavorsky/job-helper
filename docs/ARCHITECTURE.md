@@ -33,7 +33,7 @@ job-helper es un único paquete Python, `job_helper`, gestionado con uv. El domi
 
 | Ruta impuesta | Rol | Restricción |
 | --- | --- | --- |
-| `notebooks/*.ipynb` (Jupyter) | Presentación | Solo importa `job_helper.application` y `job_helper.composition`. Celdas delgadas: sin negocio (R-PRE-02, R-EST-08). |
+| `notebooks/*.ipynb` (Jupyter) | Presentación | De `job_helper` solo importa `job_helper.application` y `job_helper.composition`; la regla no limita otras librerías, como `dotenv`. Celdas delgadas: sin negocio (R-PRE-02, R-EST-08). |
 | `pyproject.toml`, `uv.lock`, `.python-version` (uv) | Configuración | Python 3.13. `uv.lock` versionado. |
 
 ## Intensidad y organización
@@ -81,5 +81,5 @@ Cualquier salto de un INV o desviación de un DEBERÍA se registra aquí.
 | Fecha | Regla | Decisión | Motivo |
 | --- | --- | --- | --- |
 | 2026-12-01 | R-EST-06 | import-linter se ejecuta en local; el proyecto no tiene integración continua. | Proyecto personal sin CI. |
-| 2026-12-08 | R-PRE-04 | La restricción de `notebooks/*.ipynb` en la tabla «Framework» no la comprueba import-linter. `tests/test_notebooks.py` comprueba que `select_and_score_offers.ipynb` solo importa `job_helper.application` y `job_helper.composition`; un notebook nuevo se revisa a mano hasta que el test lo cubra. | import-linter solo analiza paquetes Python, no ficheros `.ipynb`. |
+| 2026-12-08 | R-PRE-04 | La restricción de `notebooks/*.ipynb` en la tabla «Framework» no la comprueba import-linter. `tests/test_notebooks.py` comprueba que `select_and_score_offers.ipynb` solo importa de `job_helper` los módulos `job_helper.application` y `job_helper.composition`; un notebook nuevo se revisa a mano hasta que el test lo cubra. | import-linter solo analiza paquetes Python, no ficheros `.ipynb`. |
 | 2026-12-08 | R-ERR-03 | `model.invalid` de `OLLAMA_BASE_URL` sale sin causa: ni `__cause__` ni `__context__`. | La excepción de `urllib.parse` copia en su texto trozos de la dirección, que pueden incluir la contraseña (R-ERR-04). |
