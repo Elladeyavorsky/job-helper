@@ -2,7 +2,13 @@
 
 from dataclasses import dataclass
 
-from job_helper.domain import LeftOutOffer, Offer, Rejection, ScoredOffer
+from job_helper.domain import (
+    LeftOutOffer,
+    Offer,
+    Rejection,
+    ScoredOffer,
+    TrackedOffer,
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -69,6 +75,17 @@ class UnscoredOfferSummary:
     code: str
 
 
+@dataclass(frozen=True, kw_only=True)
+class OfferMarkSummary:
+    """Identificación de una oferta guardada y su marca, si la tiene."""
+
+    offer_id: str
+    url: str
+    title: str
+    company: str
+    mark: str | None
+
+
 def summarize_offer(
     offer: Offer, rejections: tuple[Rejection, ...] = ()
 ) -> OfferSummary:
@@ -115,6 +132,16 @@ def summarize_unscored(offer: Offer, code: str) -> UnscoredOfferSummary:
         title=offer.title,
         company=offer.company,
         code=code,
+    )
+
+
+def summarize_mark(tracked: TrackedOffer) -> OfferMarkSummary:
+    return OfferMarkSummary(
+        offer_id=tracked.identity.offer_id,
+        url=tracked.identity.url,
+        title=tracked.identity.title,
+        company=tracked.identity.company,
+        mark=None if tracked.mark is None else tracked.mark.value,
     )
 
 

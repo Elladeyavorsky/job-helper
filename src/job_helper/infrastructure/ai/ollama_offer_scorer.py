@@ -71,6 +71,11 @@ class OllamaOfferScorer:
         self._base_url = base_url
         self._chat_model = chat_model
 
+    @property
+    def model(self) -> str:
+        """Modelo que puntúa."""
+        return self._model
+
     def score_aspects(
         self, *, offer: Offer, profile: Profile, criteria: Criteria
     ) -> tuple[AspectScore, ...]:

@@ -31,6 +31,9 @@ CODES = [
     ("model", "unreachable", Kind.UNAVAILABLE),
     ("model", "not_installed", Kind.NOT_FOUND),
     ("model", "invalid", Kind.VALIDATION),
+    ("store", "malformed", Kind.VALIDATION),
+    ("mark", "unknown", Kind.NOT_FOUND),
+    ("mark", "invalid", Kind.VALIDATION),
 ]
 
 

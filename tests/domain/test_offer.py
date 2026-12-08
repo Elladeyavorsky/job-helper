@@ -1,10 +1,10 @@
 """Modelo de oferta."""
 
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 
 import pytest
 
-from job_helper.domain import DomainError, Offer
+from job_helper.domain import DomainError, Offer, OfferIdentity, same_identity
 
 REQUIRED = {
     "offer_id": "1",
@@ -66,6 +66,55 @@ def test_salary_minimum_cannot_exceed_maximum() -> None:
 )
 def test_valid_published_salary(salary: dict) -> None:
     Offer(**REQUIRED | salary)
+
+
+@pytest.mark.parametrize("location", [None, "Madrid"])
+def test_identity_has_the_basic_data(location: str | None) -> None:
+    offer = Offer(**REQUIRED, location=location)
+
+    assert offer.identity == OfferIdentity(
+        offer_id="1",
+        url="https://example.com/1",
+        title="Puesto",
+        company="Empresa",
+        location=location,
+    )
+
+
+IDENTITY = OfferIdentity(
+    offer_id="a",
+    url="https://example.com/a",
+    title="Puesto",
+    company="Empresa",
+    location="Madrid",
+)
+OTHER = OfferIdentity(
+    offer_id="b",
+    url="https://example.com/b",
+    title="Otro puesto",
+    company="Otra",
+    location="Villaejemplo",
+)
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        ({}, False),
+        ({"offer_id": " A "}, True),
+        ({"url": "HTTPS://EXAMPLE.COM/a "}, True),
+        ({"title": " PUESTO", "company": "empresa", "location": "madrid"}, True),
+        ({"title": "Puesto", "company": "Empresa"}, False),
+        ({"title": "Puesto", "location": "Madrid"}, False),
+        ({"company": "Empresa", "location": "Madrid"}, False),
+        ({"title": "Puesto", "company": "Empresa", "location": None}, False),
+    ],
+)
+def test_same_identity(changes: dict, expected: bool) -> None:
+    other = replace(OTHER, **changes)
+
+    assert same_identity(IDENTITY, other) is expected
+    assert same_identity(other, IDENTITY) is expected
 
 
 def test_offer_is_immutable() -> None:

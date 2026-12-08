@@ -26,6 +26,7 @@ _REASONS = {
     "budget": (Kind.VALIDATION, "las búsquedas planificadas superan el máximo"),
     "unreachable": (Kind.UNAVAILABLE, "el servidor de modelos no responde"),
     "not_installed": (Kind.NOT_FOUND, "el modelo no está instalado"),
+    "unknown": (Kind.NOT_FOUND, "no hay ninguna oferta guardada con ese identificador"),
 }
 
 # Los códigos que existen: cada etiqueta con sus razones.
@@ -51,6 +52,8 @@ _CATALOG = {
     ),
     "score": ("malformed", "missing", "unexpected", "invalid"),
     "model": ("unreachable", "not_installed", "invalid"),
+    "store": ("malformed",),
+    "mark": ("unknown", "invalid"),
 }
 
 

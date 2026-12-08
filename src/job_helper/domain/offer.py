@@ -4,6 +4,32 @@ from dataclasses import dataclass
 
 from job_helper.domain.errors import fail
 from job_helper.domain.modality import Modality
+from job_helper.domain.text_match import same_text
+
+
+@dataclass(frozen=True, kw_only=True)
+class OfferIdentity:
+    """Datos básicos con los que se reconoce una oferta."""
+
+    offer_id: str
+    url: str
+    title: str
+    company: str
+    location: str | None
+
+
+def same_identity(a: OfferIdentity, b: OfferIdentity) -> bool:
+    """Mismo identificador o dirección, o mismo título, empresa y ubicación."""
+    if same_text(a.offer_id, b.offer_id) or same_text(a.url, b.url):
+        return True
+    # Sin ubicación no se puede saber si es el mismo puesto.
+    if a.location is None or b.location is None:
+        return False
+    return (
+        same_text(a.title, b.title)
+        and same_text(a.company, b.company)
+        and same_text(a.location, b.location)
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -23,6 +49,17 @@ class Offer:
     contract_type: str | None = None
     sector: str | None = None
     required_languages: tuple[str, ...] = ()
+
+    @property
+    def identity(self) -> OfferIdentity:
+        """Datos básicos de la oferta."""
+        return OfferIdentity(
+            offer_id=self.offer_id,
+            url=self.url,
+            title=self.title,
+            company=self.company,
+            location=self.location,
+        )
 
     def __post_init__(self) -> None:
         for name in ("offer_id", "url", "title", "company"):

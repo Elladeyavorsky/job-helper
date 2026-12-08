@@ -5,11 +5,14 @@ from job_helper.application.check_profile_and_criteria import (
     ProfileAndCriteriaCheck,
 )
 from job_helper.application.criteria_source import CriteriaSource
+from job_helper.application.mark_offer import MarkOffer
 from job_helper.application.offer_scorer import OfferScorer
 from job_helper.application.offer_source import OfferSource
+from job_helper.application.offer_store import OfferStore
 from job_helper.application.offer_summaries import (
     AspectScoreSummary,
     LeftOutOfferSummary,
+    OfferMarkSummary,
     OfferSummary,
     RejectionSummary,
     ScoredOfferSummary,
@@ -22,6 +25,7 @@ from job_helper.application.select_and_score_offers import (
     SelectedAndScoredOffers,
 )
 from job_helper.application.select_offers import SelectedOffers, SelectOffers
+from job_helper.application.unmark_offer import UnmarkOffer
 from job_helper.domain import DomainError
 
 __all__ = [
@@ -30,8 +34,11 @@ __all__ = [
     "CriteriaSource",
     "DomainError",
     "LeftOutOfferSummary",
+    "MarkOffer",
+    "OfferMarkSummary",
     "OfferScorer",
     "OfferSource",
+    "OfferStore",
     "OfferSummary",
     "ProfileAndCriteriaCheck",
     "ProfileSource",
@@ -43,5 +50,6 @@ __all__ = [
     "SelectOffers",
     "SelectedAndScoredOffers",
     "SelectedOffers",
+    "UnmarkOffer",
     "UnscoredOfferSummary",
 ]

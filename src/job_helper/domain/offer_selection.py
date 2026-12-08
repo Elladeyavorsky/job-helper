@@ -6,14 +6,23 @@ from enum import StrEnum
 
 from job_helper.domain.criteria import Criteria
 from job_helper.domain.modality import Modality
-from job_helper.domain.offer import Offer
+from job_helper.domain.offer import Offer, same_identity
 from job_helper.domain.text_match import contains_term, same_text
+
+
+class OfferMark(StrEnum):
+    """Marca que la persona pone a una oferta; sus valores se guardan."""
+
+    APPLIED = "applied"
+    NOT_INTERESTED = "not_interested"
 
 
 class RejectionReason(StrEnum):
     """Motivos estables por los que se descarta una oferta."""
 
     DUPLICATE = "duplicate"
+    APPLIED = "applied"
+    NOT_INTERESTED = "not_interested"
     SENIORITY = "seniority"
     MODALITY = "modality"
     HYBRID_LOCATION = "hybrid_location"
@@ -54,9 +63,8 @@ def select_offers(offers: Sequence[Offer], criteria: Criteria) -> OfferSelection
     accepted: list[Offer] = []
     rejected: list[RejectedOffer] = []
     for position, offer in enumerate(offers):
-        rejections = (
-            *_duplicate_rejections(offer, offers[:position]),
-            *_exclusion_rejections(offer, criteria),
+        rejections = offer_rejections(
+            offer, previous=offers[:position], criteria=criteria
         )
         if rejections:
             rejected.append(RejectedOffer(offer=offer, rejections=rejections))
@@ -65,28 +73,37 @@ def select_offers(offers: Sequence[Offer], criteria: Criteria) -> OfferSelection
     return OfferSelection(accepted=tuple(accepted), rejected=tuple(rejected))
 
 
+def offer_rejections(
+    offer: Offer,
+    *,
+    previous: Sequence[Offer],
+    criteria: Criteria,
+    mark: OfferMark | None = None,
+) -> tuple[Rejection, ...]:
+    """Motivos de descarte en orden: duplicada, marca y exclusiones."""
+    return (
+        *_duplicate_rejections(offer, previous),
+        *_mark_rejections(mark),
+        *_exclusion_rejections(offer, criteria),
+    )
+
+
 def _duplicate_rejections(
     offer: Offer, previous: Sequence[Offer]
 ) -> tuple[Rejection, ...]:
     for earlier in previous:
-        if _repeats(offer, earlier):
+        if same_identity(offer.identity, earlier.identity):
             return (
                 Rejection(reason=RejectionReason.DUPLICATE, detail=earlier.offer_id),
             )
     return ()
 
 
-def _repeats(offer: Offer, earlier: Offer) -> bool:
-    if same_text(offer.offer_id, earlier.offer_id) or same_text(offer.url, earlier.url):
-        return True
-    # Sin ubicación no se puede saber si es el mismo puesto.
-    if offer.location is None or earlier.location is None:
-        return False
-    return (
-        same_text(offer.title, earlier.title)
-        and same_text(offer.company, earlier.company)
-        and same_text(offer.location, earlier.location)
-    )
+def _mark_rejections(mark: OfferMark | None) -> tuple[Rejection, ...]:
+    if mark is None:
+        return ()
+    # El código del motivo es el de la marca.
+    return (Rejection(reason=RejectionReason(mark.value)),)
 
 
 def _exclusion_rejections(offer: Offer, criteria: Criteria) -> tuple[Rejection, ...]:

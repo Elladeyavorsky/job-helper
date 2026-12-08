@@ -1,6 +1,8 @@
-"""Caso de uso SelectAndScoreOffers con fuentes y puntuador en memoria."""
+"""Caso de uso SelectAndScoreOffers con fuentes, puntuador y almacén en memoria."""
 
+from collections.abc import Callable, Sequence
 from dataclasses import FrozenInstanceError, asdict, replace
+from datetime import date
 
 import pytest
 
@@ -9,14 +11,17 @@ from job_helper.application import (
     CriteriaSource,
     DomainError,
     LeftOutOfferSummary,
+    MarkOffer,
     OfferScorer,
     OfferSource,
+    OfferStore,
     OfferSummary,
     ProfileSource,
     RejectionSummary,
     ScoredOfferSummary,
     SelectAndScoreOffers,
     SelectedAndScoredOffers,
+    UnmarkOffer,
     UnscoredOfferSummary,
 )
 from job_helper.domain import (
@@ -27,6 +32,9 @@ from job_helper.domain import (
     Modality,
     ModelGuidance,
     Offer,
+    OfferIdentity,
+    OfferMark,
+    OfferStatus,
     Preferences,
     Profile,
     Rubric,
@@ -34,8 +42,14 @@ from job_helper.domain import (
     SalaryPreference,
     ScoringRules,
     Search,
+    StoredScore,
+    TrackedOffer,
     domain_error,
+    scoring_fingerprint,
 )
+
+BEFORE = date(2026, 1, 10)
+TODAY = date(2026, 2, 20)
 
 PROFILE = Profile(
     summary="resumen",
@@ -141,15 +155,18 @@ def _error(code: str) -> DomainError:
 
 
 class FakeProfileSource(ProfileSource):
+    """Devuelve `profile`, que se puede cambiar entre ejecuciones."""
+
     def __init__(self, calls: list[str], error: DomainError | None = None) -> None:
         self._calls = calls
         self._error = error
+        self.profile = PROFILE
 
     def load_profile(self) -> Profile:
         self._calls.append("profile")
         if self._error:
             raise self._error
-        return PROFILE
+        return self.profile
 
 
 class FakeCriteriaSource(CriteriaSource):
@@ -168,6 +185,8 @@ class FakeCriteriaSource(CriteriaSource):
 
 
 class FakeOfferSource(OfferSource):
+    """Devuelve `offers`, que se puede cambiar entre ejecuciones."""
+
     def __init__(
         self,
         calls: list[str],
@@ -175,14 +194,14 @@ class FakeOfferSource(OfferSource):
         error: DomainError | None = None,
     ) -> None:
         self._calls = calls
-        self._offers = offers
+        self.offers = offers
         self._error = error
 
     def load_offers(self) -> tuple[Offer, ...]:
         self._calls.append("offers")
         if self._error:
             raise self._error
-        return self._offers
+        return self.offers
 
 
 class FakeScorer(OfferScorer):
@@ -190,6 +209,8 @@ class FakeScorer(OfferScorer):
 
     Cada elemento es una tupla de notas o una excepción que se lanza.
     """
+
+    model = "modelo"
 
     def __init__(
         self,
@@ -213,15 +234,57 @@ class FakeScorer(OfferScorer):
         return answer
 
 
+class FakeStore(OfferStore):
+    """Guarda en memoria, en orden de alta, y anota cada escritura en `saves`."""
+
+    def __init__(
+        self, calls: list[str] | None = None, error: DomainError | None = None
+    ) -> None:
+        self._calls = [] if calls is None else calls
+        self._error = error
+        self.offers: tuple[TrackedOffer, ...] = ()
+        self.saves: list[tuple[TrackedOffer, ...]] = []
+
+    def load_tracked_offers(self) -> tuple[TrackedOffer, ...]:
+        self._calls.append("load")
+        if self._error:
+            raise self._error
+        return self.offers
+
+    def save_tracked_offers(self, offers: Sequence[TrackedOffer]) -> None:
+        self._calls.append("save")
+        self.saves.append(tuple(offers))
+        stored = {item.key: item for item in self.offers}
+        for item in offers:
+            key = len(stored) + 1 if item.key is None else item.key
+            stored[key] = replace(item, key=key)
+        self.offers = tuple(stored.values())
+
+    def by_id(self) -> dict[str, TrackedOffer]:
+        return {item.identity.offer_id: item for item in self.offers}
+
+
 def _use_case(
-    calls: list[str], *offers: Offer, scorer: FakeScorer | None = None
+    calls: list[str],
+    *offers: Offer,
+    scorer: FakeScorer | None = None,
+    store: FakeStore | None = None,
+    profiles: FakeProfileSource | None = None,
+    criteria: FakeCriteriaSource | None = None,
+    today: Callable[[], date] = lambda: TODAY,
 ) -> SelectAndScoreOffers:
     return SelectAndScoreOffers(
-        profiles=FakeProfileSource(calls),
-        criteria=FakeCriteriaSource(calls),
+        profiles=profiles or FakeProfileSource(calls),
+        criteria=criteria or FakeCriteriaSource(calls),
         offers=FakeOfferSource(calls, offers),
         scorer=scorer or FakeScorer(calls),
+        store=store or FakeStore(),
+        today=today,
     )
+
+
+def _requested(scorer: FakeScorer) -> list[str]:
+    return [offer.offer_id for offer, _, _ in scorer.requests]
 
 
 def _ids(items: tuple[object, ...]) -> list[str]:
@@ -252,6 +315,8 @@ def test_changed_criteria_change_rejection() -> None:
             ),
         ),
         scorer=scorer,
+        store=FakeStore(),
+        today=lambda: TODAY,
     )
 
     before = use_case.execute()
@@ -521,6 +586,8 @@ def test_load_error_does_not_call_scorer(
         criteria=FakeCriteriaSource(calls, errors.get("criteria")),
         offers=FakeOfferSource(calls, (_offer("a"),), errors.get("offers")),
         scorer=FakeScorer(calls),
+        store=FakeStore(calls),
+        today=lambda: TODAY,
     )
 
     with pytest.raises(DomainError) as raised:
@@ -555,3 +622,317 @@ def test_all_rejected_does_not_call_scorer() -> None:
         "unscored": [],
     }
     assert calls == ["profile", "criteria", "offers"]
+
+
+SIX = ("a", "b", "c", "d", "e", "f")
+
+
+def test_second_run_reuses_scores() -> None:
+    calls: list[str] = []
+    store = FakeStore()
+    scores = {"a": 90, "b": 10, "c": 80, "d": 75, "e": 85, "f": 70, "g": 95}
+    offers = tuple(_offer(name) for name in scores)
+    first_scorer = FakeScorer(
+        calls, {name: [_aspects(score)] for name, score in scores.items()}
+    )
+    first = _use_case(calls, *offers, scorer=first_scorer, store=store).execute()
+
+    scorer = FakeScorer(calls)
+    second = _use_case(calls, *offers, scorer=scorer, store=store).execute()
+
+    assert scorer.requests == []
+    assert second == first
+    assert [item.total for item in second.best] == [95.0, 90.0, 85.0, 80.0, 75.0]
+    assert [item.total for item in second.left_out] == [70.0, 10.0]
+    assert len(store.offers) == len(scores)
+
+
+@pytest.mark.parametrize(
+    ("changed", "requested"),
+    [
+        ("profile", ["a", "b"]),
+        ("criteria", ["a", "b"]),
+        ("model", ["a", "b"]),
+        ("offer", ["b"]),
+    ],
+)
+def test_changed_input_scores_again(changed: str, requested: list[str]) -> None:
+    calls: list[str] = []
+    store = FakeStore()
+    profiles = FakeProfileSource(calls)
+    criteria = FakeCriteriaSource(calls)
+    offers = (_offer("a"), _offer("b"))
+    _use_case(
+        calls, *offers, store=store, profiles=profiles, criteria=criteria
+    ).execute()
+    before = store.by_id()
+
+    scorer = FakeScorer(calls, {name: [_aspects(90)] for name in requested})
+    match changed:
+        case "profile":
+            profiles.profile = replace(PROFILE, summary="otro resumen")
+        case "criteria":
+            criteria.criteria = replace(CRITERIA, accepted_languages=("inglés",))
+        case "model":
+            scorer.model = "otro modelo"
+        case "offer":
+            offers = (offers[0], replace(offers[1], description="otra"))
+    _use_case(
+        calls,
+        *offers,
+        scorer=scorer,
+        store=store,
+        profiles=profiles,
+        criteria=criteria,
+    ).execute()
+
+    assert _requested(scorer) == requested
+    after = store.by_id()
+    for name in ("a", "b"):
+        if name in requested:
+            assert after[name].score.total == 90.0
+            assert after[name].score.aspects == _aspects(90)
+            assert after[name].score.fingerprint != before[name].score.fingerprint
+        else:
+            assert after[name].score == before[name].score
+
+
+def test_not_interested_offer_gives_up_its_place() -> None:
+    calls: list[str] = []
+    store = FakeStore()
+    offers = tuple(_offer(name) for name in SIX)
+    first = _use_case(calls, *offers, store=store).execute()
+    assert _ids(first.best) == ["a", "b", "c", "d", "e"]
+
+    MarkOffer(store=store).execute(offer_id="b", mark="not_interested")
+    scorer = FakeScorer(calls)
+    # Con otro modelo se puntúa todo de nuevo, salvo la marcada.
+    scorer.model = "otro modelo"
+    result = _use_case(calls, *offers, scorer=scorer, store=store).execute()
+
+    assert _groups(result) == {
+        "best": ["a", "c", "d", "e", "f"],
+        "left_out": [],
+        "rejected": ["b"],
+        "unscored": [],
+    }
+    assert result.rejected[0].rejections == (
+        RejectionSummary(reason="not_interested", detail=None),
+    )
+    assert _requested(scorer) == ["a", "c", "d", "e", "f"]
+
+
+def test_applied_offer_is_rejected() -> None:
+    calls: list[str] = []
+    store = FakeStore()
+    _use_case(calls, _offer("a"), store=store).execute()
+    score = store.by_id()["a"].score
+
+    MarkOffer(store=store).execute(offer_id="a", mark="applied")
+    scorer = FakeScorer(calls)
+    result = _use_case(calls, _offer("a"), scorer=scorer, store=store).execute()
+
+    assert _groups(result) == {
+        "best": [],
+        "left_out": [],
+        "rejected": ["a"],
+        "unscored": [],
+    }
+    assert result.rejected[0].rejections == (
+        RejectionSummary(reason="applied", detail=None),
+    )
+    assert scorer.requests == []
+    stored = store.by_id()["a"]
+    assert stored.status is OfferStatus.REJECTED
+    assert stored.mark is OfferMark.APPLIED
+    assert stored.score == score
+
+
+def test_unmarked_offer_competes_again() -> None:
+    calls: list[str] = []
+    store = FakeStore()
+    offers = (_offer("a"), _offer("b"))
+    first = _use_case(calls, *offers, store=store).execute()
+    MarkOffer(store=store).execute(offer_id="a", mark="applied")
+    _use_case(calls, *offers, store=store).execute()
+
+    UnmarkOffer(store=store).execute(offer_id="a")
+    scorer = FakeScorer(calls)
+    result = _use_case(calls, *offers, scorer=scorer, store=store).execute()
+
+    assert result == first
+    assert scorer.requests == []
+    assert store.by_id()["a"].status is OfferStatus.SCORED
+
+
+def test_known_offer_keeps_first_seen() -> None:
+    calls: list[str] = []
+    store = FakeStore()
+    _use_case(
+        calls, _offer("a"), _offer("gone"), store=store, today=lambda: BEFORE
+    ).execute()
+    MarkOffer(store=store).execute(offer_id="a", mark="applied")
+    gone = store.by_id()["gone"]
+    renamed = _offer(
+        "new",
+        url="https://example.com/a",
+        title="Otro puesto",
+        company="Otra empresa",
+        location="Madrid",
+    )
+
+    _use_case(calls, renamed, store=store).execute()
+
+    known, absent = store.offers
+    assert known.identity == OfferIdentity(
+        offer_id="new",
+        url="https://example.com/a",
+        title="Otro puesto",
+        company="Otra empresa",
+        location="Madrid",
+    )
+    assert (known.first_seen, known.last_seen) == (BEFORE, TODAY)
+    assert known.mark is OfferMark.APPLIED
+    # La que no está en el fichero conserva lo guardado.
+    assert absent == gone
+
+
+def test_saved_statuses() -> None:
+    calls: list[str] = []
+    store = FakeStore(calls)
+    scorer = FakeScorer(
+        calls, {"bad": [_error("score.malformed"), _error("score.malformed")]}
+    )
+    excluded = _offer("java", title="Java")
+    scored = _offer("ok")
+    copy = _offer("copy", url="https://example.com/ok")
+    days: list[date] = []
+
+    def today() -> date:
+        days.append(TODAY)
+        return TODAY
+
+    _use_case(
+        calls,
+        excluded,
+        scored,
+        _offer("bad"),
+        copy,
+        scorer=scorer,
+        store=store,
+        today=today,
+    ).execute()
+
+    saved = store.by_id()
+    # La duplicada no se guarda.
+    assert {name: item.status for name, item in saved.items()} == {
+        "java": OfferStatus.REJECTED,
+        "ok": OfferStatus.SCORED,
+        "bad": OfferStatus.SEEN,
+    }
+    for item in saved.values():
+        assert (item.first_seen, item.last_seen, item.mark) == (TODAY, TODAY, None)
+    assert saved["java"].score is None
+    assert saved["bad"].score is None
+    assert saved["ok"].identity == scored.identity
+    assert saved["ok"].score == StoredScore(
+        aspects=_aspects(),
+        total=80.0,
+        fingerprint=scoring_fingerprint(
+            offer=scored, profile=PROFILE, criteria=CRITERIA, model="modelo"
+        ),
+    )
+    # Una sola escritura, al final, y un solo vistazo al reloj.
+    assert len(store.saves) == 1
+    assert calls == [
+        "profile",
+        "criteria",
+        "offers",
+        "load",
+        "score ok",
+        "score bad",
+        "score bad",
+        "save",
+    ]
+    assert len(days) == 1
+
+
+def test_duplicate_does_not_change_stored_offer() -> None:
+    calls: list[str] = []
+    store = FakeStore()
+    _use_case(
+        calls, _offer("a"), _offer("b"), store=store, today=lambda: BEFORE
+    ).execute()
+    other = store.by_id()["b"]
+    # Repite la dirección de «a» y el identificador de «b», que está guardada.
+    duplicate = _offer("b", url="https://example.com/a")
+
+    _use_case(calls, _offer("a"), duplicate, store=store).execute()
+
+    assert len(store.offers) == 2
+    assert store.by_id()["b"] == other
+
+
+def test_store_error_does_not_call_scorer() -> None:
+    calls: list[str] = []
+    error = _error("store.malformed")
+    store = FakeStore(calls, error)
+
+    with pytest.raises(DomainError) as raised:
+        _use_case(calls, _offer("a"), store=store).execute()
+
+    assert raised.value is error
+    assert calls == ["profile", "criteria", "offers", "load"]
+    assert store.saves == []
+
+
+@pytest.mark.parametrize("code", ["model.unreachable", "model.not_installed"])
+def test_model_error_saves_nothing(code: str) -> None:
+    calls: list[str] = []
+    store = FakeStore()
+    offers = (_offer("a"), _offer("b"))
+    _use_case(calls, *offers, store=store, today=lambda: BEFORE).execute()
+    before = store.offers
+    scorer = FakeScorer(calls, {"b": [_error(code)]})
+    scorer.model = "otro modelo"
+
+    with pytest.raises(DomainError):
+        _use_case(calls, *offers, scorer=scorer, store=store).execute()
+
+    assert _requested(scorer) == ["a", "b"]
+    assert store.offers == before
+    assert len(store.saves) == 1
+
+
+def test_no_offers_saves_nothing() -> None:
+    calls: list[str] = []
+    store = FakeStore()
+
+    _use_case(calls, store=store).execute()
+
+    assert store.saves == []
+
+
+def test_unscored_offer_keeps_stored_score() -> None:
+    calls: list[str] = []
+    store = FakeStore()
+    _use_case(calls, _offer("a"), store=store).execute()
+    score = store.by_id()["a"].score
+    failing = FakeScorer(
+        calls, {"a": [_error("score.malformed"), _error("score.malformed")]}
+    )
+    failing.model = "otro modelo"
+
+    result = _use_case(calls, _offer("a"), scorer=failing, store=store).execute()
+
+    assert _ids(result.unscored) == ["a"]
+    stored = store.by_id()["a"]
+    assert stored.status is OfferStatus.SEEN
+    assert stored.score == score
+
+    # Con la huella que no coincide se vuelve a pedir la nota.
+    scorer = FakeScorer(calls)
+    scorer.model = "otro modelo"
+    _use_case(calls, _offer("a"), scorer=scorer, store=store).execute()
+
+    assert _requested(scorer) == ["a"]

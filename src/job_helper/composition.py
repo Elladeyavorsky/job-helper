@@ -3,17 +3,21 @@
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 from job_helper.application import (
     CheckProfileAndCriteria,
+    MarkOffer,
     ScoreOffers,
     SelectAndScoreOffers,
     SelectOffers,
+    UnmarkOffer,
 )
 from job_helper.infrastructure.ai import OllamaOfferScorer
 from job_helper.infrastructure.storage import (
     MarkdownProfileSource,
+    SqliteOfferStore,
     YamlCriteriaSource,
     YamlOfferSource,
 )
@@ -23,6 +27,7 @@ PROFILE_PATH = REPOSITORY_ROOT / "profile.md"
 CRITERIA_PATH = REPOSITORY_ROOT / "criteria.yaml"
 OFFERS_PATH = REPOSITORY_ROOT / "offers.yaml"
 ENV_PATH = REPOSITORY_ROOT / ".env"
+DATABASE_PATH = REPOSITORY_ROOT / "data" / "offers.sqlite3"
 DEFAULT_OLLAMA_MODEL = "llama3.2"
 DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
 
@@ -91,6 +96,7 @@ def build_select_and_score_offers(
     profile_path: Path = PROFILE_PATH,
     criteria_path: Path = CRITERIA_PATH,
     offers_path: Path = OFFERS_PATH,
+    database_path: Path = DATABASE_PATH,
     environ: Mapping[str, str] = os.environ,
 ) -> SelectAndScoreOffers:
     """Crea el caso de uso que descarta, puntúa con Ollama y reparte las ofertas."""
@@ -100,4 +106,16 @@ def build_select_and_score_offers(
         criteria=YamlCriteriaSource(criteria_path),
         offers=YamlOfferSource(offers_path),
         scorer=OllamaOfferScorer(model=settings.model, base_url=settings.base_url),
+        store=SqliteOfferStore(database_path),
+        today=date.today,
     )
+
+
+def build_mark_offer(*, database_path: Path = DATABASE_PATH) -> MarkOffer:
+    """Crea el caso de uso que marca una oferta guardada."""
+    return MarkOffer(store=SqliteOfferStore(database_path))
+
+
+def build_unmark_offer(*, database_path: Path = DATABASE_PATH) -> UnmarkOffer:
+    """Crea el caso de uso que quita la marca a una oferta guardada."""
+    return UnmarkOffer(store=SqliteOfferStore(database_path))

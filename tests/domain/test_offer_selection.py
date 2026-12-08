@@ -11,6 +11,7 @@ from job_helper.domain import (
     Modality,
     ModelGuidance,
     Offer,
+    OfferMark,
     OfferSelection,
     Preferences,
     RejectionReason,
@@ -20,6 +21,7 @@ from job_helper.domain import (
     Search,
     select_offers,
 )
+from job_helper.domain.offer_selection import offer_rejections
 
 CRITERIA = Criteria(
     searches=(
@@ -99,6 +101,8 @@ def _accepted(selection: OfferSelection) -> list[str]:
 def test_reason_values_are_stable() -> None:
     assert [reason.value for reason in RejectionReason] == [
         "duplicate",
+        "applied",
+        "not_interested",
         "seniority",
         "modality",
         "hybrid_location",
@@ -108,6 +112,34 @@ def test_reason_values_are_stable() -> None:
         "sector",
         "contract_type",
         "language",
+    ]
+
+
+@pytest.mark.parametrize("mark", list(OfferMark))
+def test_mark_reason_before_exclusions(mark: OfferMark) -> None:
+    # CB-04
+    offer = _offer(title="Java", sector="apuestas")
+
+    rejections = offer_rejections(offer, previous=(), criteria=CRITERIA, mark=mark)
+
+    assert [(r.reason.value, r.detail) for r in rejections] == [
+        (mark.value, None),
+        ("title_word", "Java"),
+        ("sector", "apuestas"),
+    ]
+
+
+def test_duplicate_reason_before_mark() -> None:
+    offer = _offer(title="Java")
+
+    rejections = offer_rejections(
+        offer, previous=(_offer(),), criteria=CRITERIA, mark=OfferMark.APPLIED
+    )
+
+    assert [r.reason.value for r in rejections] == [
+        "duplicate",
+        "applied",
+        "title_word",
     ]
 
 
