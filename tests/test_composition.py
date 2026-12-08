@@ -12,6 +12,7 @@ from job_helper.application import (
     DomainError,
     ProfileAndCriteriaCheck,
     ScoredOffers,
+    SelectedAndScoredOffers,
 )
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -166,6 +167,63 @@ def test_score_offers_without_offers(
     ).execute()
 
     assert scored == ScoredOffers(best=(), unscored=())
+
+
+def test_select_and_score_offers_uses_environment_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Escenario 10 y RF-07
+    created: list[dict[str, str]] = []
+    monkeypatch.setattr(
+        composition, "OllamaOfferScorer", lambda **kwargs: created.append(kwargs)
+    )
+
+    composition.build_select_and_score_offers(
+        profile_path=PROFILE_EXAMPLE,
+        criteria_path=CRITERIA_EXAMPLE,
+        offers_path=OFFERS_EXAMPLE,
+        environ={"OLLAMA_MODEL": "otro", "OLLAMA_BASE_URL": "http://127.0.0.1:9999"},
+    )
+
+    assert created == [{"model": "otro", "base_url": "http://127.0.0.1:9999"}]
+
+
+def test_select_and_score_offers_without_offers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Escenario 10 y CB-01
+    def no_network(self: object, request: httpx.Request) -> httpx.Response:
+        raise AssertionError("no debe llamar al modelo")
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", no_network)
+    profile = tmp_path / "profile.md"
+    criteria = tmp_path / "criteria.yaml"
+    offers = tmp_path / "offers.yaml"
+    profile.write_bytes(PROFILE_EXAMPLE.read_bytes())
+    criteria.write_bytes(CRITERIA_EXAMPLE.read_bytes())
+    offers.write_text("[]\n", encoding="utf-8")
+
+    result = composition.build_select_and_score_offers(
+        profile_path=profile,
+        criteria_path=criteria,
+        offers_path=offers,
+        environ={"OLLAMA_MODEL": "otro", "OLLAMA_BASE_URL": "http://127.0.0.1:9999"},
+    ).execute()
+
+    assert result == SelectedAndScoredOffers(
+        best=(), left_out=(), rejected=(), unscored=()
+    )
+
+
+def test_select_and_score_offers_default_paths() -> None:
+    # RF-07
+    parameters = inspect.signature(composition.build_select_and_score_offers).parameters
+
+    assert parameters["profile_path"].default == REPOSITORY_ROOT / "profile.md"
+    assert parameters["criteria_path"].default == REPOSITORY_ROOT / "criteria.yaml"
+    assert parameters["offers_path"].default == REPOSITORY_ROOT / "offers.yaml"
+    assert parameters["environ"].default is os.environ
+    assert composition.ENV_PATH == REPOSITORY_ROOT / ".env"
 
 
 def test_default_paths() -> None:

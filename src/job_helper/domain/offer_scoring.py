@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from enum import StrEnum
 
 from job_helper.domain.criteria import Rubric, RubricAspect
 from job_helper.domain.errors import fail
@@ -32,6 +33,29 @@ class ScoredOffer:
     total: float
 
 
+class LeftOutReason(StrEnum):
+    """Motivo por el que una oferta puntuada no está entre las mejores."""
+
+    BELOW_THRESHOLD = "below_threshold"
+    BEST_LIMIT = "best_limit"
+
+
+@dataclass(frozen=True, kw_only=True)
+class LeftOutOffer:
+    """Oferta puntuada que queda fuera de las mejores, con su motivo."""
+
+    scored: ScoredOffer
+    reason: LeftOutReason
+
+
+@dataclass(frozen=True, kw_only=True)
+class OfferRanking:
+    """Reparto de las puntuadas; los dos grupos van de mayor a menor total."""
+
+    best: tuple[ScoredOffer, ...]
+    left_out: tuple[LeftOutOffer, ...]
+
+
 def score_offer(
     *, offer: Offer, aspects: Sequence[AspectScore], rubric: Rubric
 ) -> ScoredOffer:
@@ -48,11 +72,26 @@ def score_offer(
     return ScoredOffer(offer=offer, aspects=tuple(ordered), total=total)
 
 
+def rank_offers(scored: Sequence[ScoredOffer], *, fit_threshold: int) -> OfferRanking:
+    """Separa las mejores, que llegan al umbral y tienen un máximo, del resto."""
+    # El orden es estable: a igual total se conserva el orden de entrada.
+    ordered = sorted(scored, key=lambda item: item.total, reverse=True)
+    best: list[ScoredOffer] = []
+    left_out: list[LeftOutOffer] = []
+    for item in ordered:
+        if item.total < fit_threshold:
+            reason = LeftOutReason.BELOW_THRESHOLD
+        elif len(best) < BEST_OFFERS_LIMIT:
+            best.append(item)
+            continue
+        else:
+            reason = LeftOutReason.BEST_LIMIT
+        left_out.append(LeftOutOffer(scored=item, reason=reason))
+    return OfferRanking(best=tuple(best), left_out=tuple(left_out))
+
+
 def best_offers(
     scored: Sequence[ScoredOffer], *, fit_threshold: int
 ) -> tuple[ScoredOffer, ...]:
     """Las que llegan al umbral, de mayor a menor total y con un máximo fijo."""
-    fitting = [item for item in scored if item.total >= fit_threshold]
-    # El orden es estable: a igual total se conserva el orden de entrada.
-    fitting.sort(key=lambda item: item.total, reverse=True)
-    return tuple(fitting[:BEST_OFFERS_LIMIT])
+    return rank_offers(scored, fit_threshold=fit_threshold).best

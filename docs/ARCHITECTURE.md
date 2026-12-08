@@ -2,30 +2,30 @@
 
 Estas rutas son la única referencia válida para ubicar archivos. La plantilla se adapta al proyecto, nunca al revés.
 
-job-helper es un único paquete Python, `job_helper`, gestionado con uv. El dominio tiene el perfil, los criterios, la oferta, la selección de ofertas, la puntuación de ofertas y el catálogo de errores; la aplicación, el caso de uso que comprueba el perfil y los criterios, el que selecciona las ofertas, el que las puntúa y sus cuatro puertos; la infraestructura de almacenamiento, los adaptadores que cargan `profile.md`, `criteria.yaml` y `offers.yaml`; la de IA, el adaptador que pide las notas a Ollama a través de LangChain. La presentación es la carpeta `notebooks/`, fuera del paquete, que solo contiene `.gitkeep`. La columna «Estado» distingue lo que existe en el repositorio de lo previsto.
+job-helper es un único paquete Python, `job_helper`, gestionado con uv. El dominio tiene el perfil, los criterios, la oferta, la selección de ofertas, la puntuación y el reparto de las ofertas puntuadas y el catálogo de errores; la aplicación, el caso de uso que comprueba el perfil y los criterios, el que selecciona las ofertas, el que las puntúa, el que las selecciona y puntúa en una sola ejecución y sus cuatro puertos; la infraestructura de almacenamiento, los adaptadores que cargan `profile.md`, `criteria.yaml` y `offers.yaml`; la de IA, el adaptador que pide las notas a Ollama a través de LangChain. La presentación es la carpeta `notebooks/`, fuera del paquete, con el notebook que selecciona y puntúa las ofertas. La columna «Estado» distingue lo que existe en el repositorio de lo previsto.
 
 ## Mapa de capas
 
 | Rol | Ruta o glob | Estado | Notas |
 | --- | --- | --- | --- |
-| Presentación | `notebooks/*.ipynb` | Carpeta existente, solo con `.gitkeep` | Interfaz de la persona. Fuera del paquete. |
-| Aplicación | `src/job_helper/application/` | Paquete con los casos de uso `CheckProfileAndCriteria`, `SelectOffers` y `ScoreOffers` y los puertos `ProfileSource`, `CriteriaSource`, `OfferSource` y `OfferScorer` | Casos de uso y puertos de salida que la infraestructura implementa. |
-| Dominio | `src/job_helper/domain/` | Paquete con `Profile`, `Criteria`, `Offer`, `Modality`, la selección de ofertas (`select_offers`), la puntuación de ofertas (`RubricAspect`, `score_offer` y `best_offers`) y los errores de dominio | Conceptos y reglas de negocio, sin entrada/salida ni frameworks. |
+| Presentación | `notebooks/*.ipynb` | Carpeta con `select_and_score_offers.ipynb` | Interfaz de la persona. Fuera del paquete. |
+| Aplicación | `src/job_helper/application/` | Paquete con los casos de uso `CheckProfileAndCriteria`, `SelectOffers`, `ScoreOffers` y `SelectAndScoreOffers`, los resúmenes por oferta y el reintento de la puntuación que comparten, y los puertos `ProfileSource`, `CriteriaSource`, `OfferSource` y `OfferScorer` | Casos de uso y puertos de salida que la infraestructura implementa. |
+| Dominio | `src/job_helper/domain/` | Paquete con `Profile`, `Criteria`, `Offer`, `Modality`, la selección de ofertas (`select_offers`), la puntuación de ofertas (`RubricAspect`, `score_offer`, `best_offers` y el reparto `rank_offers`) y los errores de dominio | Conceptos y reglas de negocio, sin entrada/salida ni frameworks. |
 | Infraestructura | `src/job_helper/infrastructure/` | Paquete con tres adaptadores; `storage/` y `ai/` tienen código | Un subpaquete por adaptador, independientes entre sí. |
 | Infraestructura: navegador | `src/job_helper/infrastructure/browser/` | Paquete vacío | Único sitio autorizado a importar Playwright (contrato 4). |
 | Infraestructura: IA | `src/job_helper/infrastructure/ai/` | Paquete con `OllamaOfferScorer`, el esquema de la respuesta del modelo y la petición al modelo | Único sitio autorizado a importar LangChain, LangGraph y el cliente `ollama` (contrato 3). Traduce los fallos de la respuesta y de Ollama a errores de dominio. |
 | Infraestructura: almacenamiento | `src/job_helper/infrastructure/storage/` | Paquete con `MarkdownProfileSource`, `YamlCriteriaSource`, `YamlOfferSource` y los esquemas Pydantic de los criterios y de las ofertas | Carga `profile.md`, `criteria.yaml` y `offers.yaml` y traduce sus fallos a errores de dominio. Previsto: guardará en `data/` y `output/`, carpetas que aún no existen y que `.gitignore` deja fuera de git. |
 | Shared | — | No existe | Se crea en `src/job_helper/shared/` cuando una pieza genérica la necesite. |
 | Platform | — | No aplica | |
-| Raíz de composición | `src/job_helper/composition.py` | Módulo con `build_check_profile_and_criteria`, `build_select_offers`, `build_score_offers`, las rutas por defecto de los ficheros de la persona y la lectura de la configuración de Ollama (`read_ollama_settings`) | Único sitio autorizado a crear y conectar las dependencias concretas. |
-| Pruebas | `tests/` | Existente, con `domain/`, `application/`, `infrastructure/storage/` e `infrastructure/ai/`, y en la raíz `test_package_imports.py`, `test_config_templates.py`, `test_composition.py` y `test_dependencies.py` | Árbol paralelo al paquete (R-TST-05). |
+| Raíz de composición | `src/job_helper/composition.py` | Módulo con `build_check_profile_and_criteria`, `build_select_offers`, `build_score_offers`, `build_select_and_score_offers`, las rutas por defecto de los ficheros de la persona, la ruta del `.env` (`ENV_PATH`) y la lectura de la configuración de Ollama (`read_ollama_settings`) | Único sitio autorizado a crear y conectar las dependencias concretas. |
+| Pruebas | `tests/` | Existente, con `domain/`, `application/`, `infrastructure/storage/` e `infrastructure/ai/`, y en la raíz `test_package_imports.py`, `test_config_templates.py`, `test_composition.py`, `test_dependencies.py` y `test_notebooks.py` | Árbol paralelo al paquete (R-TST-05). |
 
 ## Módulos
 
 - Cómo se reconoce un módulo: el proyecto tiene un solo módulo, el paquete `job_helper`, organizado por capa.
 - API pública: lo que exporta el `__init__.py` de cada capa.
-  - `job_helper.domain`: `Profile`, `Criteria` y sus partes, `RubricAspect`, `Offer`, `Modality`, `select_offers`, `OfferSelection`, `RejectedOffer`, `Rejection`, `RejectionReason`, `score_offer`, `best_offers`, `BEST_OFFERS_LIMIT`, `AspectScore`, `ScoredOffer`, `DomainError`, `Kind`, `domain_error` y `fail`.
-  - `job_helper.application`: `CheckProfileAndCriteria`, `ProfileAndCriteriaCheck`, `SelectOffers`, `SelectedOffers`, `OfferSummary`, `RejectionSummary`, `ScoreOffers`, `ScoredOffers`, `ScoredOfferSummary`, `AspectScoreSummary`, `UnscoredOfferSummary`, `ProfileSource`, `CriteriaSource`, `OfferSource`, `OfferScorer` y `DomainError`, reexportado para que la presentación lo reciba de la aplicación (R-PRE-04).
+  - `job_helper.domain`: `Profile`, `Criteria` y sus partes, `RubricAspect`, `Offer`, `Modality`, `select_offers`, `OfferSelection`, `RejectedOffer`, `Rejection`, `RejectionReason`, `score_offer`, `best_offers`, `rank_offers`, `OfferRanking`, `LeftOutOffer`, `LeftOutReason`, `BEST_OFFERS_LIMIT`, `AspectScore`, `ScoredOffer`, `DomainError`, `Kind`, `domain_error` y `fail`.
+  - `job_helper.application`: `CheckProfileAndCriteria`, `ProfileAndCriteriaCheck`, `SelectOffers`, `SelectedOffers`, `OfferSummary`, `RejectionSummary`, `ScoreOffers`, `ScoredOffers`, `ScoredOfferSummary`, `AspectScoreSummary`, `UnscoredOfferSummary`, `SelectAndScoreOffers`, `SelectedAndScoredOffers`, `LeftOutOfferSummary`, `ProfileSource`, `CriteriaSource`, `OfferSource`, `OfferScorer` y `DomainError`, reexportado para que la presentación lo reciba de la aplicación (R-PRE-04).
   - `job_helper.infrastructure.storage`: `MarkdownProfileSource`, `YamlCriteriaSource` y `YamlOfferSource`.
   - `job_helper.infrastructure.ai`: `OllamaOfferScorer`.
 
@@ -43,7 +43,7 @@ job-helper es un único paquete Python, `job_helper`, gestionado con uv. El domi
 - Variante: invertida (R-GEN-03). El dominio y la aplicación definen los puertos; la infraestructura los implementa.
 - Organización: solo por capa.
 - Nombres de archivo: `snake_case.py` (PEP 8).
-- Unidades por archivo: un concepto de dominio por módulo, con sus value objects; un caso de uso por módulo, con su DTO de resultado; un puerto por módulo; un adaptador por módulo.
+- Unidades por archivo: un concepto de dominio por módulo, con sus value objects; un caso de uso por módulo, con su DTO de resultado; un puerto por módulo; un adaptador por módulo. Lo que comparten varios casos de uso vive en su propio módulo de la aplicación: los resúmenes por oferta en `offer_summaries.py` y el reintento de la puntuación en `scoring_retry.py`.
 - Datos del dominio: `@dataclass(frozen=True, kw_only=True)`, con tuplas para las colecciones. Las reglas se comprueban en `__post_init__` y fallan con la fábrica de errores.
 
 ## Estilo de los casos de uso
@@ -55,7 +55,7 @@ Clases que reciben sus dependencias por constructor, con argumentos solo por nom
 - Cómo se entregan (excepciones o valores de error): excepciones, la forma natural de Python (R-ERR-05).
 - Dónde vive el catálogo: `src/job_helper/domain/errors.py`, con la fábrica única `domain_error` y el atajo `fail`. Cada `DomainError` lleva `kind`, `code` (`etiqueta.razón`), `source` (el fichero; en `model.unreachable`, la dirección de Ollama sin credenciales; en `model.not_installed`, el modelo; en `model.invalid` y `score.*`, vacío) y `field` (el campo, la sección, el aspecto o la variable de entorno); su texto nombra `source` y el campo y nunca un valor de los ficheros ni de la respuesta del modelo. La infraestructura traduce los fallos de lectura, de validación y de Ollama a estos códigos y conserva la causa, salvo en `model.invalid` (ver «Excepciones y decisiones»).
 - `kind` además de VALIDATION, NOT_FOUND y CONFLICT: UNAVAILABLE, para un servicio externo que no responde (`model.unreachable`).
-- Qué se hace fuera del dominio (protocolo, logs, trazabilidad): Por decidir con el primer notebook.
+- Qué se hace fuera del dominio (protocolo, logs, trazabilidad): el notebook captura `DomainError`, que recibe de `job_helper.application`, muestra su texto sin traza y no muestra el resultado. Cualquier otro error sube con la traza de Python.
 
 ## Verificación de fronteras
 
@@ -81,5 +81,5 @@ Cualquier salto de un INV o desviación de un DEBERÍA se registra aquí.
 | Fecha | Regla | Decisión | Motivo |
 | --- | --- | --- | --- |
 | 2026-12-01 | R-EST-06 | import-linter se ejecuta en local; el proyecto no tiene integración continua. | Proyecto personal sin CI. |
-| 2026-12-01 | R-PRE-04 | La restricción de `notebooks/*.ipynb` en la tabla «Framework» se revisa a mano. | import-linter solo analiza paquetes Python, no ficheros `.ipynb`. |
+| 2026-12-08 | R-PRE-04 | La restricción de `notebooks/*.ipynb` en la tabla «Framework» no la comprueba import-linter. `tests/test_notebooks.py` comprueba que `select_and_score_offers.ipynb` solo importa `job_helper.application` y `job_helper.composition`; un notebook nuevo se revisa a mano hasta que el test lo cubra. | import-linter solo analiza paquetes Python, no ficheros `.ipynb`. |
 | 2026-12-08 | R-ERR-03 | `model.invalid` de `OLLAMA_BASE_URL` sale sin causa: ni `__cause__` ni `__context__`. | La excepción de `urllib.parse` copia en su texto trozos de la dirección, que pueden incluir la contraseña (R-ERR-04). |

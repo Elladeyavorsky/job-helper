@@ -29,6 +29,24 @@ def test_langchain_and_ollama_are_runtime_dependencies(name: str) -> None:
     assert name not in _names(PYPROJECT["dependency-groups"]["dev"])
 
 
+def test_python_dotenv_is_runtime_dependency() -> None:
+    # Escenario 12 y RNF-01
+    assert "python-dotenv" in _names(PYPROJECT["project"]["dependencies"])
+    assert "python-dotenv" not in _names(PYPROJECT["dependency-groups"]["dev"])
+
+
+def test_package_does_not_import_dotenv() -> None:
+    # RNF-01: solo el notebook lee `.env`.
+    package = Path(__file__).resolve().parents[1] / "src" / "job_helper"
+    pattern = re.compile(r"^\s*(from|import)\s+dotenv\b", re.MULTILINE)
+
+    assert [
+        path.name
+        for path in package.rglob("*.py")
+        if pattern.search(path.read_text(encoding="utf-8"))
+    ] == []
+
+
 def test_contract_keeps_ollama_in_ai_adapter() -> None:
     # Escenario 18 y RNF-01
     [contract] = [

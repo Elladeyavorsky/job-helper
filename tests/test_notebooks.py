@@ -1,0 +1,146 @@
+"""Estructura de los notebooks versionados. Se leen como JSON, sin ejecutarlos."""
+
+import ast
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+NOTEBOOKS = REPOSITORY_ROOT / "notebooks"
+NOTEBOOK = NOTEBOOKS / "select_and_score_offers.ipynb"
+
+
+def _code_cells(path: Path) -> list[tuple[str, dict]]:
+    """Devuelve las celdas de código, cada una con su id o su posición."""
+    cells = json.loads(path.read_text(encoding="utf-8"))["cells"]
+    return [
+        (cell.get("id", str(index)), cell)
+        for index, cell in enumerate(cells)
+        if cell["cell_type"] == "code"
+    ]
+
+
+def _saved_outputs(directory: Path) -> list[str]:
+    """Nombra las celdas guardadas con salidas o con número de ejecución."""
+    return [
+        f"{path.relative_to(directory)}: celda {name}"
+        for path in sorted(directory.rglob("*.ipynb"))
+        if ".ipynb_checkpoints" not in path.parts
+        for name, cell in _code_cells(path)
+        if cell.get("outputs") or cell.get("execution_count") is not None
+    ]
+
+
+def _nodes() -> list[ast.AST]:
+    """Nodos del código del notebook, celda a celda y en orden."""
+    return [
+        node
+        for _, cell in _code_cells(NOTEBOOK)
+        for node in ast.walk(ast.parse("".join(cell["source"])))
+    ]
+
+
+def _calls(nodes: list[ast.AST], name: str) -> list[ast.Call]:
+    return [
+        node
+        for node in nodes
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == name
+    ]
+
+
+def test_notebooks_have_no_outputs() -> None:
+    # Escenario 5 y RF-11
+    assert NOTEBOOK.is_file()
+    assert _saved_outputs(NOTEBOOKS) == []
+
+
+@pytest.mark.parametrize(
+    ("outputs", "execution_count"),
+    [
+        ([{"output_type": "stream", "name": "stdout", "text": ["hola\n"]}], None),
+        ([], 1),
+    ],
+)
+def test_output_check_detects_saved_outputs(
+    tmp_path: Path, outputs: list[dict], execution_count: int | None
+) -> None:
+    # Escenario 5
+    clean = {
+        "cell_type": "code",
+        "id": "limpia",
+        "execution_count": None,
+        "outputs": [],
+        "source": [],
+    }
+    saved = clean | {
+        "id": "guardada",
+        "outputs": outputs,
+        "execution_count": execution_count,
+    }
+    (tmp_path / "con_salidas.ipynb").write_text(
+        json.dumps({"cells": [clean, saved]}), encoding="utf-8"
+    )
+
+    assert _saved_outputs(tmp_path) == ["con_salidas.ipynb: celda guardada"]
+
+
+def test_notebook_imports_only_application_and_composition() -> None:
+    # Escenario 11 y RF-09
+    imported: set[str] = set()
+    for node in _nodes():
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            if node.module == "job_helper":
+                imported.update(f"job_helper.{alias.name}" for alias in node.names)
+            else:
+                imported.add(node.module)
+
+    assert {name for name in imported if name.split(".")[0] == "job_helper"} == {
+        "job_helper.application",
+        "job_helper.composition",
+    }
+
+
+def test_notebook_loads_env_and_runs_use_case() -> None:
+    # Escenario 11, RF-08, CB-07 y CB-08
+    nodes = _nodes()
+    imports = {
+        (node.module, alias.name)
+        for node in nodes
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+    }
+    assert ("dotenv", "load_dotenv") in imports
+    assert ("job_helper.composition", "ENV_PATH") in imports
+    assert ("job_helper.composition", "build_select_and_score_offers") in imports
+
+    [load] = _calls(nodes, "load_dotenv")
+    assert [ast.unparse(argument) for argument in load.args] == ["ENV_PATH"]
+    # Sin `override`, el entorno del proceso manda sobre `.env`.
+    assert "override" not in {keyword.arg for keyword in load.keywords}
+
+    [build] = _calls(nodes, "build_select_and_score_offers")
+    assert build.args == []
+    assert build.keywords == []
+    assert any(
+        isinstance(node, ast.Attribute)
+        and node.attr == "execute"
+        and node.value is build
+        for node in nodes
+    )
+
+
+def test_git_does_not_ignore_notebook() -> None:
+    # Escenario 12. `check-ignore` sale con 1 cuando ninguna regla ignora la ruta.
+    result = subprocess.run(
+        ["git", "check-ignore", "--no-index", "--quiet", str(NOTEBOOK)],
+        cwd=REPOSITORY_ROOT,
+        check=False,
+    )
+
+    assert result.returncode == 1

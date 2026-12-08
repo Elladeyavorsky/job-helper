@@ -18,8 +18,12 @@ from job_helper.domain.offer import Offer
 from job_helper.domain.offer_scoring import (
     BEST_OFFERS_LIMIT,
     AspectScore,
+    LeftOutOffer,
+    LeftOutReason,
+    OfferRanking,
     ScoredOffer,
     best_offers,
+    rank_offers,
     score_offer,
 )
 from job_helper.domain.offer_selection import (
@@ -38,10 +42,13 @@ __all__ = [
     "DomainError",
     "Exclusions",
     "Kind",
+    "LeftOutOffer",
+    "LeftOutReason",
     "Limits",
     "Modality",
     "ModelGuidance",
     "Offer",
+    "OfferRanking",
     "OfferSelection",
     "Preferences",
     "Profile",
@@ -57,6 +64,7 @@ __all__ = [
     "best_offers",
     "domain_error",
     "fail",
+    "rank_offers",
     "score_offer",
     "select_offers",
 ]
