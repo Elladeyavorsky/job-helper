@@ -6,11 +6,15 @@ from job_helper.domain import (
     BEST_OFFERS_LIMIT,
     AspectScore,
     DomainError,
+    LeftOutOffer,
+    LeftOutReason,
     Offer,
+    OfferRanking,
     Rubric,
     RubricAspect,
     ScoredOffer,
     best_offers,
+    rank_offers,
     score_offer,
 )
 
@@ -48,6 +52,10 @@ def _scored(offer_id: str, total: float) -> ScoredOffer:
 
 def _ids(scored: tuple[ScoredOffer, ...]) -> list[str]:
     return [item.offer.offer_id for item in scored]
+
+
+def _left_out(left_out: tuple[LeftOutOffer, ...]) -> list[tuple[str, str]]:
+    return [(item.scored.offer.offer_id, item.reason.value) for item in left_out]
 
 
 def test_total_is_weighted_sum() -> None:
@@ -189,3 +197,67 @@ def test_best_offers_threshold_is_inclusive(
 @pytest.mark.parametrize("scored", [[], [_scored("a", 69.95)]])
 def test_best_offers_can_be_empty(scored: list[ScoredOffer]) -> None:
     assert best_offers(scored, fit_threshold=70) == ()
+
+
+def test_rank_offers_left_out_reasons() -> None:
+    totals = {
+        "low": 10,
+        "a": 71,
+        "b": 99,
+        "c": 80,
+        "d": 75,
+        "near": 69.95,
+        "e": 90,
+        "f": 70,
+        "g": 85,
+    }
+    scored = [_scored(offer_id, total) for offer_id, total in totals.items()]
+
+    ranking = rank_offers(scored, fit_threshold=70)
+
+    assert _ids(ranking.best) == ["b", "e", "g", "c", "d"]
+    assert _left_out(ranking.left_out) == [
+        ("a", "best_limit"),
+        ("f", "best_limit"),
+        ("near", "below_threshold"),
+        ("low", "below_threshold"),
+    ]
+    kept = [*ranking.best, *(item.scored for item in ranking.left_out)]
+    assert len(kept) == len(scored)
+    assert all(any(item is original for item in kept) for original in scored)
+
+
+def test_rank_offers_ties_at_limit_keep_source_order() -> None:
+    totals = {"z": 80, "low_1": 50, "y": 90, "x": 85, "w": 85, "b": 80, "a": 80}
+    totals["low_2"] = 50
+    scored = [_scored(offer_id, total) for offer_id, total in totals.items()]
+
+    ranking = rank_offers(scored, fit_threshold=70)
+
+    assert _ids(ranking.best) == ["y", "x", "w", "z", "b"]
+    assert _left_out(ranking.left_out) == [
+        ("a", "best_limit"),
+        ("low_1", "below_threshold"),
+        ("low_2", "below_threshold"),
+    ]
+
+
+@pytest.mark.parametrize("count", [1, BEST_OFFERS_LIMIT])
+def test_rank_offers_threshold_is_inclusive(count: int) -> None:
+    fitting = [_scored(str(index), 70) for index in range(count)]
+
+    ranking = rank_offers([_scored("below", 69.95), *fitting], fit_threshold=70)
+
+    assert ranking.best == tuple(fitting)
+    assert _left_out(ranking.left_out) == [("below", "below_threshold")]
+
+
+def test_rank_offers_without_scored_offers() -> None:
+    assert rank_offers([], fit_threshold=70) == OfferRanking(best=(), left_out=())
+
+
+def test_rank_offers_reason_values() -> None:
+    assert [reason.value for reason in LeftOutReason] == [
+        "below_threshold",
+        "best_limit",
+    ]

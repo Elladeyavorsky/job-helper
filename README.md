@@ -1,29 +1,28 @@
 # job-helper
 
-job-helper es una ayuda personal para la búsqueda de empleo. Hoy carga y valida el perfil y los criterios de la persona, separa las ofertas de un fichero local en aceptadas y descartadas (descarta las que no cumplen los criterios y las duplicadas) y puntúa ofertas con un modelo local de Ollama para quedarse con las que mejor encajan. El paquete Python `job_helper` tiene tres capas: dominio, aplicación e infraestructura. La presentación es la carpeta `notebooks/`, fuera del paquete y sin notebooks. Completan la base las plantillas del perfil, de los criterios y de las ofertas, los tests, el linter y la verificación de fronteras entre capas.
+job-helper es una ayuda personal para la búsqueda de empleo. Hoy carga y valida el perfil y los criterios de la persona, separa las ofertas de un fichero local en aceptadas y descartadas (descarta las que no cumplen los criterios y las duplicadas) y puntúa ofertas con un modelo local de Ollama para quedarse con las que mejor encajan. Un notebook de Jupyter hace las dos cosas en una sola ejecución: puntúa solo las aceptadas y muestra las mejores, las puntuadas que quedan fuera, las descartadas y las no puntuadas. El paquete Python `job_helper` tiene tres capas: dominio, aplicación e infraestructura. La presentación es la carpeta `notebooks/`, fuera del paquete. Completan la base las plantillas del perfil, de los criterios y de las ofertas, los tests, el linter y la verificación de fronteras entre capas.
 
 ## Estado
 
 Existe:
 
 - El proyecto uv con Python 3.13 y `uv.lock` versionado.
-- El dominio, con los modelos del perfil (`Profile`), los criterios (`Criteria`) y la oferta (`Offer`), la modalidad (`remote`, `hybrid` u `onsite`), la selección de ofertas (`select_offers`) con sus motivos de descarte, la puntuación de ofertas (`score_offer` y `best_offers`, con los aspectos de la rúbrica en `RubricAspect`) y el catálogo de errores. Los criterios, la oferta y la nota de cada aspecto comprueban sus reglas al crearse.
-- La aplicación, con los casos de uso `CheckProfileAndCriteria`, `SelectOffers` y `ScoreOffers` y sus cuatro puertos, `ProfileSource`, `CriteriaSource`, `OfferSource` y `OfferScorer`.
+- El dominio, con los modelos del perfil (`Profile`), los criterios (`Criteria`) y la oferta (`Offer`), la modalidad (`remote`, `hybrid` u `onsite`), la selección de ofertas (`select_offers`) con sus motivos de descarte, la puntuación de ofertas (`score_offer` y `best_offers`, con los aspectos de la rúbrica en `RubricAspect`), el reparto de las puntuadas entre las mejores y las que quedan fuera, con su motivo (`rank_offers`), y el catálogo de errores. Los criterios, la oferta y la nota de cada aspecto comprueban sus reglas al crearse.
+- La aplicación, con los casos de uso `CheckProfileAndCriteria`, `SelectOffers`, `ScoreOffers` y `SelectAndScoreOffers`, que selecciona y puntúa en una sola ejecución, y sus cuatro puertos, `ProfileSource`, `CriteriaSource`, `OfferSource` y `OfferScorer`.
 - El adaptador `storage/`, que carga `profile.md`, `criteria.yaml` y `offers.yaml` y los valida, y el adaptador `ai/`, que pide las notas de cada oferta a Ollama a través de LangChain, sin LangGraph (`OllamaOfferScorer`). El adaptador `browser/` sigue vacío.
-- La raíz de composición `composition.py`, que crea cada caso de uso con sus cargadores y, el de la puntuación, con el adaptador de Ollama. Ver [Comprobar el perfil y los criterios](#comprobar-el-perfil-y-los-criterios), [Seleccionar las ofertas](#seleccionar-las-ofertas) y [Puntuar las ofertas](#puntuar-las-ofertas).
-- La carpeta `notebooks/` de la presentación, fuera del paquete y sin notebooks.
+- La raíz de composición `composition.py`, que crea cada caso de uso con sus cargadores y, los que puntúan, con el adaptador de Ollama. Ver [Comprobar el perfil y los criterios](#comprobar-el-perfil-y-los-criterios), [Seleccionar las ofertas](#seleccionar-las-ofertas), [Puntuar las ofertas](#puntuar-las-ofertas) y [Seleccionar y puntuar las ofertas](#seleccionar-y-puntuar-las-ofertas).
+- El notebook `notebooks/select_and_score_offers.ipynb` de la presentación, fuera del paquete. Ver [Usar el notebook](#usar-el-notebook).
 - Las plantillas `profile.example.md`, `criteria.example.yaml` y `offers.example.yaml`, con datos inventados. Ver [Perfil y criterios](#perfil-y-criterios) y [Ofertas](#ofertas).
 - Tests del dominio y de los casos de uso, que construyen sus datos en memoria, y tests de los tres cargadores y de la raíz de composición, que usan las plantillas y copias modificadas en un directorio temporal. Ninguno lee los ficheros reales.
 - Tests del adaptador `ai/`, que usan un modelo de chat falso de LangChain o el cliente real de Ollama con el transporte de httpx sustituido, que responde, no conecta, agota la espera o corta la respuesta sin abrir ninguna conexión. La suite pasa sin Ollama arrancado.
 - Tests que importan el paquete y sus capas, que comprueban la estructura de las plantillas y que git ignora los ficheros reales, y que comprueban las dependencias y los contratos de fronteras de `pyproject.toml`.
+- Tests del notebook, que lo leen sin ejecutarlo: comprueban que se guarda sin salidas y con el formato que escribe Jupyter, qué importa de `job_helper`, que carga `.env` y crea el caso de uso con la raíz de composición, y que git no lo ignora.
 - Los contratos de import-linter que protegen las fronteras entre capas, dejan LangChain y el cliente de Ollama dentro del adaptador `ai/` y PyYAML y Pydantic fuera del dominio y la aplicación.
 
 Previsto:
 
 - Una lista diaria con las 5 ofertas de LinkedIn que mejor encajan con el perfil de la persona.
 - La lectura de ofertas con Playwright sobre Chrome.
-- Unir la selección y la puntuación en una sola ejecución. Hoy son dos casos de uso, y la puntuación recibe ofertas ya seleccionadas.
-- Un notebook de Jupyter como interfaz.
 
 ## Requisitos
 
@@ -43,7 +42,7 @@ uv run playwright install chromium
 [ -f .env ] || cp .env.example .env
 ```
 
-`.env.example` trae las claves `GITHUB_TOKEN`, `OLLAMA_BASE_URL` y `OLLAMA_MODEL`. Los valores reales van en `.env`, que no se versiona. El código no lee `.env`; [Configurar Ollama](#configurar-ollama) explica cómo pasar sus valores al proceso.
+`.env.example` trae las claves `GITHUB_TOKEN`, `OLLAMA_BASE_URL` y `OLLAMA_MODEL`. Los valores reales van en `.env`, que no se versiona. El notebook lo carga con `python-dotenv` ([Usar el notebook](#usar-el-notebook)). El paquete `job_helper` no lee `.env`; [Configurar Ollama](#configurar-ollama) explica cómo pasar sus valores al proceso fuera del notebook.
 
 | Comprobación | Comando |
 | --- | --- |
@@ -162,7 +161,7 @@ La carga de `offers.yaml` falla como la del perfil y los criterios: para en el p
 uv run python -c "from job_helper.composition import build_score_offers; print(build_score_offers().execute())"
 ```
 
-La entrada son ofertas ya seleccionadas: la puntuación no aplica las exclusiones ni quita duplicadas, y puntúa cada oferta del fichero en su orden, también las repetidas. `limits.max_offers_opened` no la limita. Sin ofertas, devuelve los dos grupos vacíos sin llamar al modelo.
+La entrada son ofertas ya seleccionadas: la puntuación no aplica las exclusiones ni quita duplicadas, y puntúa cada oferta del fichero en su orden, también las repetidas. Para descartar antes de puntuar está [Seleccionar y puntuar las ofertas](#seleccionar-y-puntuar-las-ofertas). `limits.max_offers_opened` no la limita. Sin ofertas, devuelve los dos grupos vacíos sin llamar al modelo.
 
 Para cada oferta, el modelo da una nota entera de 0 a 100 y un motivo breve a cada aspecto de la rúbrica: `role_fit`, `stack_fit`, `seniority`, `modality_and_location`, `salary` y `company_and_sector`. La petición lleva el perfil, la oferta, los roles de `searches`, `preferences`, `model_guidance.penalize`, `rules.missing_data_does_not_penalize` y qué mide cada aspecto; no lleva los pesos ni `fit_threshold`. De las búsquedas solo van los roles, cada uno una vez y en el orden en que aparece por primera vez; `role_fit` mide el parecido del puesto con esos roles y con lo que busca la persona en su perfil. Las modalidades de `preferences` llegan numeradas de más a menos preferida, en el orden de `criteria.yaml`. El modelo trabaja con temperatura 0, con un contexto de 8192 tokens y con la forma de la respuesta fijada por un esquema JSON.
 
@@ -194,18 +193,77 @@ Si la respuesta del modelo para una oferta no es válida, se pide otra vez, una 
 | `OLLAMA_MODEL` | El modelo de Ollama que puntúa. | `llama3.2` |
 | `OLLAMA_BASE_URL` | La dirección del servidor de Ollama, local o remoto. Un servidor remoto recibe el perfil y las ofertas. | `http://localhost:11434` |
 
-`build_score_offers` lee las dos variables del entorno del proceso al crear el caso de uso; el argumento `environ` acepta otro mapa. Si una falta, está vacía o solo tiene espacios, vale su valor por defecto; los espacios alrededor de un valor se quitan. Para usar los valores de `.env`, `uv run` los carga con `--env-file`; también se pueden dar delante del comando:
+`build_score_offers` y `build_select_and_score_offers` leen las dos variables del entorno del proceso al crear el caso de uso; el argumento `environ` acepta otro mapa. Si una falta, está vacía o solo tiene espacios, vale su valor por defecto; los espacios alrededor de un valor se quitan. El notebook carga `.env` por su cuenta ([Usar el notebook](#usar-el-notebook)). Fuera de él, `uv run` carga los valores de `.env` con `--env-file`; también se pueden dar delante del comando:
 
 ```sh
 uv run --env-file .env python -c "from job_helper.composition import build_score_offers; print(build_score_offers().execute())"
 OLLAMA_MODEL=llama3.2 uv run python -c "from job_helper.composition import build_score_offers; print(build_score_offers().execute())"
 ```
 
-`OLLAMA_BASE_URL` es una dirección `http` o `https` con host y, si lleva puerto, un entero de 1 a 65535; no lleva ruta, aunque admite una `/` final. Sin puerto, el cliente de Ollama usa el 80 con `http` y el 443 con `https`. Ollama escucha por defecto en el 11434, así que una dirección local lleva `:11434`, como `http://localhost:11434`. Puede llevar usuario y contraseña; si contienen `/`, `?` o `#`, van codificados como `%2F`, `%3F` y `%23`, porque sin codificar dejan su `@` fuera del host. `build_score_offers` falla con `model.invalid` antes de enviar nada si la dirección no tiene esquema, como `localhost:11434`, o tiene otro; si no tiene host; si el puerto no es válido; si lleva una ruta como `/api`, o si tiene un `@` en la consulta o en el fragmento. Una consulta o un fragmento sin `@`, como `?x=1`, se acepta, pero el cliente de Ollama lo descarta al leer la dirección: las peticiones salen sin consulta ni fragmento. La dirección no se completa ni se cambia por otra, tampoco por la de `OLLAMA_HOST`.
+`OLLAMA_BASE_URL` es una dirección `http` o `https` con host y, si lleva puerto, un entero de 1 a 65535; no lleva ruta, aunque admite una `/` final. Sin puerto, el cliente de Ollama usa el 80 con `http` y el 443 con `https`. Ollama escucha por defecto en el 11434, así que una dirección local lleva `:11434`, como `http://localhost:11434`. Puede llevar usuario y contraseña; si contienen `/`, `?` o `#`, van codificados como `%2F`, `%3F` y `%23`, porque sin codificar dejan su `@` fuera del host. `build_score_offers` y `build_select_and_score_offers` fallan con `model.invalid` antes de enviar nada si la dirección no tiene esquema, como `localhost:11434`, o tiene otro; si no tiene host; si el puerto no es válido; si lleva una ruta como `/api`, o si tiene un `@` en la consulta o en el fragmento. Una consulta o un fragmento sin `@`, como `?x=1`, se acepta, pero el cliente de Ollama lo descarta al leer la dirección: las peticiones salen sin consulta ni fragmento. La dirección no se completa ni se cambia por otra, tampoco por la de `OLLAMA_HOST`.
 
 Las peticiones solo van a la dirección de `OLLAMA_BASE_URL`: no usan los proxies del entorno, no siguen redirecciones y llevan desactivado el trazado de LangSmith aunque el entorno lo active. El código no envía el perfil ni las ofertas a ningún otro servicio. Lo que Ollama haga con ellos depende del modelo: uno de la nube de Ollama, como los terminados en `-cloud`, los reenvía fuera del ordenador, y el código no lo impide.
 
 Cada petición espera como mucho 10 segundos para conectar con Ollama y 300 segundos seguidos sin recibir datos; una respuesta que sigue llegando no se corta. Los dos límites son fijos y no se configuran. Si el modelo no está cargado en Ollama, la espera de la carga cuenta dentro de los 300 segundos: un modelo que tarda más en cargar y empezar a responder detiene la ejecución con `model.unreachable`.
+
+### Seleccionar y puntuar las ofertas
+
+`build_select_and_score_offers` crea el caso de uso que selecciona y puntúa en una sola ejecución. Acepta las mismas rutas (`profile_path`, `criteria_path` y `offers_path`, con los mismos valores por defecto) y el mismo `environ` que `build_score_offers`, y lee igual [la configuración de Ollama](#configurar-ollama):
+
+```sh
+uv run --env-file .env python -c "from job_helper.composition import build_select_and_score_offers; print(build_select_and_score_offers().execute())"
+```
+
+Carga el perfil, los criterios y las ofertas, en ese orden, y separa las ofertas como [Seleccionar las ofertas](#seleccionar-las-ofertas). Solo pide nota al modelo para las aceptadas: una descartada no se puntúa. Sin ofertas aceptadas, no llama al modelo. La petición, el total, el reintento y los errores son los de [Puntuar las ofertas](#puntuar-las-ofertas). Después reparte las puntuadas: las mejores siguen la misma regla de `limits.fit_threshold` y del máximo de 5, y el resto queda fuera con su motivo.
+
+`execute()` devuelve `SelectedAndScoredOffers`, con cuatro grupos. Cada oferta del fichero está en exactamente uno, también las duplicadas:
+
+- `best`: las mejores, con los campos de `best` de `ScoredOffers`.
+- `left_out`: las puntuadas que quedan fuera, de mayor a menor total y, a igual total, en el orden del fichero. Llevan los mismos campos que `best` y `reason`: `below_threshold` si su total no llega a `limits.fit_threshold`, o `best_limit` si llega pero ya hay 5 mejores.
+- `rejected`: las descartadas, en el orden del fichero, con `offer_id`, `url`, `title`, `company` y todos sus motivos, cada uno con su código y su detalle, como en `SelectOffers`.
+- `unscored`: las aceptadas que no se pudieron puntuar, en el orden del fichero, con los campos de `unscored` de `ScoredOffers`.
+
+`build_score_offers` sigue igual: puntúa todas las ofertas del fichero, sin descartar ninguna.
+
+### Usar el notebook
+
+`notebooks/select_and_score_offers.ipynb` ejecuta `build_select_and_score_offers` y muestra su resultado. Necesita `profile.md`, `criteria.yaml` y `offers.yaml` en la raíz del repositorio y Ollama arrancado con el modelo instalado. Carga `.env` de la raíz del repositorio, así que no hace falta `--env-file`, y no sustituye las variables que ya tiene el entorno del proceso. Con el kernel abierto, una variable que se añade a `.env` y que el kernel aún no tiene entra al volver a ejecutar la celda que carga `.env` y las que le siguen. Una variable ya cargada conserva su valor aunque se cambie o se borre en `.env`, hasta que se reinicia el kernel y se vuelven a ejecutar las celdas.
+
+Para abrirlo en el navegador y ejecutar sus celdas en orden:
+
+```sh
+uv run jupyter lab notebooks/select_and_score_offers.ipynb
+```
+
+Para ejecutarlo sin abrirlo, la primera línea ejecuta todas las celdas sin guardar las salidas ni mostrarlas, y falla si una celda deja subir un error; un `DomainError` no la hace fallar, porque el notebook lo captura. La segunda lo ejecuta y escribe en la terminal las celdas y sus salidas, también sin guardarlas:
+
+```sh
+uv run jupyter execute notebooks/select_and_score_offers.ipynb
+uv run jupyter nbconvert --to markdown --execute --stdout notebooks/select_and_score_offers.ipynb
+```
+
+El notebook muestra cuatro listas con título, una por grupo del resultado, y «Lista vacía.» si un grupo no tiene ofertas. De cada oferta muestra el título, la empresa y el enlace, y además:
+
+- Las mejores: el total, con dos decimales, y la nota y el motivo de cada aspecto.
+- Las puntuadas que quedan fuera: el total y el motivo, `below_threshold` o `best_limit`.
+- Las descartadas: cada motivo con su detalle, si lo tiene.
+- Las no puntuadas: el código del fallo.
+
+Si la ejecución lanza `DomainError`, como un error de carga de los ficheros o un `model.*`, el notebook muestra el texto del error, sin traza, y no muestra las listas. Cualquier otro error sube con la traza de Python. El notebook no filtra, ordena ni calcula: solo carga `.env`, llama a la raíz de composición y muestra los campos del resultado.
+
+El notebook se versiona sin salidas ni números de ejecución, con el formato que escribe Jupyter y con la versión de Python con la que se guardó en `language_info.version`. Con un kernel de esa versión, ejecutarlo y borrar después las salidas lo deja igual que el versionado; con otra versión, cambia `language_info.version`. Después de ejecutarlo en Jupyter Lab, y antes de guardarlo en git, las salidas se borran con:
+
+```sh
+uv run jupyter nbconvert --clear-output --inplace notebooks/select_and_score_offers.ipynb
+```
+
+Si no se ha cambiado el código del notebook, una ejecución, con su cambio de `language_info.version` si lo hay, se descarta con el comando siguiente. Devuelve el fichero a lo que tiene el índice de git: descarta todos los cambios no añadidos con `git add`, también los que no son de la ejecución, y conserva los añadidos:
+
+```sh
+git restore notebooks/select_and_score_offers.ipynb
+```
+
+Si un notebook de `notebooks/` se guarda con salidas o con número de ejecución, `uv run pytest` falla y nombra el notebook y la celda. También falla, y nombra el notebook, si el fichero no tiene el formato que escribe Jupyter.
 
 ## Límites del uso de LinkedIn
 
