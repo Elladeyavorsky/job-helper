@@ -87,10 +87,10 @@ ignore_imports = [
 unmatched_ignore_imports_alerting = "none"
 
 [[tool.importlinter.contracts]]
-name = "PyYAML y Pydantic fuera de domain y application"
+name = "PyYAML, Pydantic y sqlite3 fuera de domain y application"
 type = "forbidden"
 source_modules = ["job_helper.domain", "job_helper.application"]
-forbidden_modules = ["yaml", "pydantic"]
+forbidden_modules = ["yaml", "pydantic", "sqlite3"]
 
 [dependency-groups]
 dev = [

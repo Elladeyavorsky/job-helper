@@ -314,6 +314,15 @@ def test_other_error_is_not_translated(error: Exception) -> None:
     assert caught.value is error
 
 
+def test_exposes_model() -> None:
+    # RF-08: el modelo forma parte de la huella.
+    scorer = _scorer()
+
+    assert scorer.model == MODEL
+    with pytest.raises(AttributeError):
+        scorer.model = "otro"
+
+
 def test_create_chat_model() -> None:
     # Escenario 15 y RNF-06; escenario 1 y RF-01 de la revisión
     chat_model = create_chat_model(model=MODEL, base_url=BASE_URL)

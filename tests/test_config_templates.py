@@ -258,6 +258,13 @@ def test_git_ignores_real_files() -> None:
         assert source == ".gitignore", f"{name}: origen de la regla {source}"
 
 
+def test_git_ignores_database() -> None:
+    # Escenario 12 y RNF-03
+    source = _ignore_source("data/offers.sqlite3")
+
+    assert source == ".gitignore", f"origen de la regla {source}"
+
+
 def test_git_does_not_ignore_templates() -> None:
     # --no-index evalúa las reglas aunque la plantilla ya esté versionada.
     templates = ("profile.example.md", "criteria.example.yaml", "offers.example.yaml")

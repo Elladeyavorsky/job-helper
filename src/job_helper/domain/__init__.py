@@ -14,7 +14,7 @@ from job_helper.domain.criteria import (
 )
 from job_helper.domain.errors import DomainError, Kind, domain_error, fail
 from job_helper.domain.modality import Modality
-from job_helper.domain.offer import Offer
+from job_helper.domain.offer import Offer, OfferIdentity, same_identity
 from job_helper.domain.offer_scoring import (
     BEST_OFFERS_LIMIT,
     AspectScore,
@@ -27,11 +27,24 @@ from job_helper.domain.offer_scoring import (
     score_offer,
 )
 from job_helper.domain.offer_selection import (
+    OfferMark,
     OfferSelection,
     RejectedOffer,
     Rejection,
     RejectionReason,
     select_offers,
+)
+from job_helper.domain.offer_tracking import (
+    OfferReview,
+    OfferStatus,
+    Sighting,
+    StoredScore,
+    TrackedOffer,
+    find_by_offer_id,
+    record_sighting,
+    reuse_score,
+    review_offers,
+    scoring_fingerprint,
 )
 from job_helper.domain.profile import Profile
 
@@ -48,8 +61,12 @@ __all__ = [
     "Modality",
     "ModelGuidance",
     "Offer",
+    "OfferIdentity",
+    "OfferMark",
     "OfferRanking",
+    "OfferReview",
     "OfferSelection",
+    "OfferStatus",
     "Preferences",
     "Profile",
     "RejectedOffer",
@@ -61,10 +78,19 @@ __all__ = [
     "ScoredOffer",
     "ScoringRules",
     "Search",
+    "Sighting",
+    "StoredScore",
+    "TrackedOffer",
     "best_offers",
     "domain_error",
     "fail",
+    "find_by_offer_id",
     "rank_offers",
+    "record_sighting",
+    "reuse_score",
+    "review_offers",
+    "same_identity",
     "score_offer",
+    "scoring_fingerprint",
     "select_offers",
 ]

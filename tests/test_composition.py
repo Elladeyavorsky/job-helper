@@ -2,6 +2,7 @@
 
 import inspect
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
@@ -14,6 +15,7 @@ from job_helper.application import (
     ScoredOffers,
     SelectedAndScoredOffers,
 )
+from job_helper.domain import AspectScore, Offer, RubricAspect
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 PROFILE_EXAMPLE = REPOSITORY_ROOT / "profile.example.md"
@@ -170,7 +172,7 @@ def test_score_offers_without_offers(
 
 
 def test_select_and_score_offers_uses_environment_settings(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Escenario 10 y RF-07
     created: list[dict[str, str]] = []
@@ -182,6 +184,7 @@ def test_select_and_score_offers_uses_environment_settings(
         profile_path=PROFILE_EXAMPLE,
         criteria_path=CRITERIA_EXAMPLE,
         offers_path=OFFERS_EXAMPLE,
+        database_path=tmp_path / "offers.sqlite3",
         environ={"OLLAMA_MODEL": "otro", "OLLAMA_BASE_URL": "http://127.0.0.1:9999"},
     )
 
@@ -207,12 +210,89 @@ def test_select_and_score_offers_without_offers(
         profile_path=profile,
         criteria_path=criteria,
         offers_path=offers,
+        database_path=tmp_path / "data" / "offers.sqlite3",
         environ={"OLLAMA_MODEL": "otro", "OLLAMA_BASE_URL": "http://127.0.0.1:9999"},
     ).execute()
 
     assert result == SelectedAndScoredOffers(
         best=(), left_out=(), rejected=(), unscored=()
     )
+    assert not (tmp_path / "data").exists()
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        composition.build_select_and_score_offers,
+        composition.build_mark_offer,
+        composition.build_unmark_offer,
+    ],
+)
+def test_database_builders(tmp_path: Path, build: Callable[..., object]) -> None:
+    # RF-01 y RNF-05: construir no toca el disco.
+    default = inspect.signature(build).parameters["database_path"].default
+
+    build(database_path=tmp_path / "data" / "offers.sqlite3")
+
+    assert default == composition.DATABASE_PATH
+    assert composition.DATABASE_PATH == REPOSITORY_ROOT / "data" / "offers.sqlite3"
+    assert not (tmp_path / "data").exists()
+
+
+class FixedScorer:
+    """Puntúa siempre igual y anota las ofertas que recibe."""
+
+    def __init__(self, *, model: str, calls: list[str]) -> None:
+        self.model = model
+        self._calls = calls
+
+    def score_aspects(self, *, offer: Offer, **_: object) -> tuple[AspectScore, ...]:
+        self._calls.append(offer.offer_id)
+        return tuple(
+            AspectScore(aspect=aspect, score=90, reason="motivo")
+            for aspect in RubricAspect
+        )
+
+
+def test_marks_and_scores_persist_between_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Escenarios 1, 4 y 5 con los ficheros de ejemplo y la base de datos real.
+    calls: list[str] = []
+    monkeypatch.setattr(
+        composition,
+        "OllamaOfferScorer",
+        lambda *, model, base_url: FixedScorer(model=model, calls=calls),
+    )
+    database = tmp_path / "data" / "offers.sqlite3"
+
+    def run() -> SelectedAndScoredOffers:
+        return composition.build_select_and_score_offers(
+            profile_path=PROFILE_EXAMPLE,
+            criteria_path=CRITERIA_EXAMPLE,
+            offers_path=OFFERS_EXAMPLE,
+            database_path=database,
+            environ={},
+        ).execute()
+
+    first = run()
+    assert calls == ["ejemplo-001", "ejemplo-002"]
+    assert run() == first
+    assert len(calls) == 2
+
+    marked = composition.build_mark_offer(database_path=database).execute(
+        offer_id="ejemplo-001", mark="applied"
+    )
+    assert marked.mark == "applied"
+    rejected = run().rejected
+    assert [offer.offer_id for offer in rejected] == ["ejemplo-001"]
+
+    unmarked = composition.build_unmark_offer(database_path=database).execute(
+        offer_id="ejemplo-001"
+    )
+    assert unmarked.mark is None
+    assert run() == first
+    assert len(calls) == 2
 
 
 def test_select_and_score_offers_default_paths() -> None:

@@ -1,23 +1,23 @@
 # job-helper
 
-job-helper es una ayuda personal para la búsqueda de empleo. Hoy carga y valida el perfil y los criterios de la persona, separa las ofertas de un fichero local en aceptadas y descartadas (descarta las que no cumplen los criterios y las duplicadas) y puntúa ofertas con un modelo local de Ollama para quedarse con las que mejor encajan. Un notebook de Jupyter hace las dos cosas en una sola ejecución: puntúa solo las aceptadas y muestra las mejores, las puntuadas que quedan fuera, las descartadas y las no puntuadas. El paquete Python `job_helper` tiene tres capas: dominio, aplicación e infraestructura. La presentación es la carpeta `notebooks/`, fuera del paquete. Completan la base las plantillas del perfil, de los criterios y de las ofertas, los tests, el linter y la verificación de fronteras entre capas.
+job-helper es una ayuda personal para la búsqueda de empleo. Hoy carga y valida el perfil y los criterios de la persona, separa las ofertas de un fichero local en aceptadas y descartadas (descarta las que no cumplen los criterios y las duplicadas) y puntúa ofertas con un modelo local de Ollama para quedarse con las que mejor encajan. Un notebook de Jupyter hace las dos cosas en una sola ejecución: puntúa solo las aceptadas y muestra las mejores, las puntuadas que quedan fuera, las descartadas y las no puntuadas. Esa ejecución guarda el estado de cada oferta en una base de datos SQLite local, reutiliza las notas que no han cambiado y descarta las ofertas que la persona marca como aplicadas o sin interés. El paquete Python `job_helper` tiene tres capas: dominio, aplicación e infraestructura. La presentación es la carpeta `notebooks/`, fuera del paquete. Completan la base las plantillas del perfil, de los criterios y de las ofertas, los tests, el linter y la verificación de fronteras entre capas.
 
 ## Estado
 
 Existe:
 
 - El proyecto uv con Python 3.13 y `uv.lock` versionado.
-- El dominio, con los modelos del perfil (`Profile`), los criterios (`Criteria`) y la oferta (`Offer`), la modalidad (`remote`, `hybrid` u `onsite`), la selección de ofertas (`select_offers`) con sus motivos de descarte, la puntuación de ofertas (`score_offer` y `best_offers`, con los aspectos de la rúbrica en `RubricAspect`), el reparto de las puntuadas entre las mejores y las que quedan fuera, con su motivo (`rank_offers`), y el catálogo de errores. Los criterios, la oferta y la nota de cada aspecto comprueban sus reglas al crearse.
-- La aplicación, con los casos de uso `CheckProfileAndCriteria`, `SelectOffers`, `ScoreOffers` y `SelectAndScoreOffers`, que selecciona y puntúa en una sola ejecución, y sus cuatro puertos, `ProfileSource`, `CriteriaSource`, `OfferSource` y `OfferScorer`.
-- El adaptador `storage/`, que carga `profile.md`, `criteria.yaml` y `offers.yaml` y los valida, y el adaptador `ai/`, que pide las notas de cada oferta a Ollama a través de LangChain, sin LangGraph (`OllamaOfferScorer`). El adaptador `browser/` sigue vacío.
-- La raíz de composición `composition.py`, que crea cada caso de uso con sus cargadores y, los que puntúan, con el adaptador de Ollama. Ver [Comprobar el perfil y los criterios](#comprobar-el-perfil-y-los-criterios), [Seleccionar las ofertas](#seleccionar-las-ofertas), [Puntuar las ofertas](#puntuar-las-ofertas) y [Seleccionar y puntuar las ofertas](#seleccionar-y-puntuar-las-ofertas).
+- El dominio, con los modelos del perfil (`Profile`), los criterios (`Criteria`) y la oferta (`Offer`), la modalidad (`remote`, `hybrid` u `onsite`), la selección de ofertas (`select_offers`) con sus motivos de descarte, la puntuación de ofertas (`score_offer` y `best_offers`, con los aspectos de la rúbrica en `RubricAspect`), el reparto de las puntuadas entre las mejores y las que quedan fuera, con su motivo (`rank_offers`), el seguimiento de las ofertas guardadas (`TrackedOffer`, con su estado `OfferStatus` y su marca `OfferMark`; el emparejamiento con las ofertas del fichero, `review_offers`, y la huella de la nota, `scoring_fingerprint`) y el catálogo de errores. Los criterios, la oferta y la nota de cada aspecto comprueban sus reglas al crearse.
+- La aplicación, con los casos de uso `CheckProfileAndCriteria`, `SelectOffers`, `ScoreOffers`, `SelectAndScoreOffers`, que selecciona y puntúa en una sola ejecución, `MarkOffer` y `UnmarkOffer`, que ponen y quitan la marca de una oferta guardada, y sus cinco puertos, `ProfileSource`, `CriteriaSource`, `OfferSource`, `OfferScorer` y `OfferStore`.
+- El adaptador `storage/`, que carga `profile.md`, `criteria.yaml` y `offers.yaml` y los valida, y guarda el estado de las ofertas en SQLite (`SqliteOfferStore`), y el adaptador `ai/`, que pide las notas de cada oferta a Ollama a través de LangChain, sin LangGraph (`OllamaOfferScorer`). El adaptador `browser/` sigue vacío.
+- La raíz de composición `composition.py`, que crea cada caso de uso con sus cargadores y, los que puntúan, con el adaptador de Ollama; el que selecciona y puntúa y los que ponen y quitan la marca, con el de SQLite. Ver [Comprobar el perfil y los criterios](#comprobar-el-perfil-y-los-criterios), [Seleccionar las ofertas](#seleccionar-las-ofertas), [Puntuar las ofertas](#puntuar-las-ofertas), [Seleccionar y puntuar las ofertas](#seleccionar-y-puntuar-las-ofertas) y [Estado guardado de las ofertas](#estado-guardado-de-las-ofertas).
 - El notebook `notebooks/select_and_score_offers.ipynb` de la presentación, fuera del paquete. Ver [Usar el notebook](#usar-el-notebook).
 - Las plantillas `profile.example.md`, `criteria.example.yaml` y `offers.example.yaml`, con datos inventados. Ver [Perfil y criterios](#perfil-y-criterios) y [Ofertas](#ofertas).
-- Tests del dominio y de los casos de uso, que construyen sus datos en memoria, y tests de los tres cargadores y de la raíz de composición, que usan las plantillas y copias modificadas en un directorio temporal. Ninguno lee los ficheros reales.
+- Tests del dominio y de los casos de uso, que construyen sus datos en memoria, y tests de los tres cargadores, del adaptador SQLite y de la raíz de composición, que usan las plantillas, copias modificadas y bases de datos en un directorio temporal. Ninguno lee los ficheros reales ni `data/offers.sqlite3`.
 - Tests del adaptador `ai/`, que usan un modelo de chat falso de LangChain o el cliente real de Ollama con el transporte de httpx sustituido, que responde, no conecta, agota la espera o corta la respuesta sin abrir ninguna conexión. La suite pasa sin Ollama arrancado.
-- Tests que importan el paquete y sus capas, que comprueban la estructura de las plantillas y que git ignora los ficheros reales, y que comprueban las dependencias y los contratos de fronteras de `pyproject.toml`.
-- Tests del notebook, que lo leen sin ejecutarlo: comprueban que se guarda sin salidas y con el formato que escribe Jupyter, qué importa de `job_helper`, que carga `.env` y crea el caso de uso con la raíz de composición, y que git no lo ignora.
-- Los contratos de import-linter que protegen las fronteras entre capas, dejan LangChain y el cliente de Ollama dentro del adaptador `ai/` y PyYAML y Pydantic fuera del dominio y la aplicación.
+- Tests que importan el paquete y sus capas, que comprueban la estructura de las plantillas y que git ignora los ficheros reales y la base de datos, y que comprueban las dependencias y los contratos de fronteras de `pyproject.toml`.
+- Tests del notebook, que lo leen sin ejecutarlo: comprueban que se guarda sin salidas y con el formato que escribe Jupyter, qué importa de `job_helper`, que carga `.env` y crea el caso de uso con la raíz de composición, que muestra el `offer_id` de cada oferta, que define `mark_offer` y `unmark_offer` y ninguna celda las llama, y que git no lo ignora.
+- Los contratos de import-linter que protegen las fronteras entre capas, dejan LangChain y el cliente de Ollama dentro del adaptador `ai/` y PyYAML, Pydantic y `sqlite3` fuera del dominio y la aplicación.
 
 Previsto:
 
@@ -208,26 +208,79 @@ Cada petición espera como mucho 10 segundos para conectar con Ollama y 300 segu
 
 ### Seleccionar y puntuar las ofertas
 
-`build_select_and_score_offers` crea el caso de uso que selecciona y puntúa en una sola ejecución. Acepta las mismas rutas (`profile_path`, `criteria_path` y `offers_path`, con los mismos valores por defecto) y el mismo `environ` que `build_score_offers`, y lee igual [la configuración de Ollama](#configurar-ollama):
+`build_select_and_score_offers` crea el caso de uso que selecciona y puntúa en una sola ejecución. Acepta las mismas rutas (`profile_path`, `criteria_path` y `offers_path`, con los mismos valores por defecto) y el mismo `environ` que `build_score_offers`, y lee igual [la configuración de Ollama](#configurar-ollama). Además guarda el estado de las ofertas en `data/offers.sqlite3`; `database_path` acepta otra ruta ([Estado guardado de las ofertas](#estado-guardado-de-las-ofertas)):
 
 ```sh
 uv run --env-file .env python -c "from job_helper.composition import build_select_and_score_offers; print(build_select_and_score_offers().execute())"
 ```
 
-Carga el perfil, los criterios y las ofertas, en ese orden, y separa las ofertas como [Seleccionar las ofertas](#seleccionar-las-ofertas). Solo pide nota al modelo para las aceptadas: una descartada no se puntúa. Sin ofertas aceptadas, no llama al modelo. La petición, el total, el reintento y los errores son los de [Puntuar las ofertas](#puntuar-las-ofertas). Después reparte las puntuadas: las mejores siguen la misma regla de `limits.fit_threshold` y del máximo de 5, y el resto queda fuera con su motivo.
+Carga el perfil, los criterios y las ofertas, en ese orden, y después las ofertas guardadas. Separa las ofertas como [Seleccionar las ofertas](#seleccionar-las-ofertas) y descarta también las que la persona ha marcado. Solo pide nota al modelo para las aceptadas que no tienen una nota guardada que valga: una descartada no se puntúa. Sin ofertas que puntuar, no llama al modelo. La petición, el total, el reintento y los errores son los de [Puntuar las ofertas](#puntuar-las-ofertas). Después reparte las puntuadas: las mejores siguen la misma regla de `limits.fit_threshold` y del máximo de 5, y el resto queda fuera con su motivo.
 
 `execute()` devuelve `SelectedAndScoredOffers`, con cuatro grupos. Cada oferta del fichero está en exactamente uno, también las duplicadas:
 
 - `best`: las mejores, con los campos de `best` de `ScoredOffers`.
 - `left_out`: las puntuadas que quedan fuera, de mayor a menor total y, a igual total, en el orden del fichero. Llevan los mismos campos que `best` y `reason`: `below_threshold` si su total no llega a `limits.fit_threshold`, o `best_limit` si llega pero ya hay 5 mejores.
-- `rejected`: las descartadas, en el orden del fichero, con `offer_id`, `url`, `title`, `company` y todos sus motivos, cada uno con su código y su detalle, como en `SelectOffers`.
+- `rejected`: las descartadas, en el orden del fichero, con `offer_id`, `url`, `title`, `company` y todos sus motivos, cada uno con su código y su detalle, como en `SelectOffers`. Una oferta marcada lleva primero el motivo de su marca, `applied` o `not_interested`, sin detalle, y después los de exclusión.
 - `unscored`: las aceptadas que no se pudieron puntuar, en el orden del fichero, con los campos de `unscored` de `ScoredOffers`.
 
-`build_score_offers` sigue igual: puntúa todas las ofertas del fichero, sin descartar ninguna.
+`build_score_offers` sigue igual: puntúa todas las ofertas del fichero, sin descartar ninguna. Ni `build_score_offers` ni `build_select_offers` leen ni escriben la base de datos.
+
+### Estado guardado de las ofertas
+
+`build_select_and_score_offers` guarda el estado de las ofertas en la base de datos SQLite `data/offers.sqlite3`, la ruta de `DATABASE_PATH` en `job_helper.composition`. `.gitignore` deja fuera la carpeta `data/`. La carpeta y el fichero se crean en la primera ejecución con ofertas en `offers.yaml`; con el fichero de ofertas vacío, la ejecución no crea ni cambia la base de datos. Crear el caso de uso no toca el disco, y una base de datos que no existe, o una base de datos SQLite vacía, cuenta como una sin ofertas guardadas.
+
+De cada oferta se guardan `offer_id`, `url`, `title`, `company` y `location`, su estado, su marca, la fecha en que se vio por primera vez y la de la última, y, si se puntuó, su nota: el total, la nota y el motivo de cada aspecto y la huella de lo que se usó para puntuarla. No se guarda el texto del perfil ni de los criterios, ni la descripción de la oferta. Los motivos de cada aspecto los escribe el modelo y pueden citar datos del perfil o de la oferta.
+
+Al terminar cada ejecución, cada oferta del fichero que no es una duplicada tiene uno de estos estados. Una oferta guardada que no está en el fichero conserva lo que tenía.
+
+| Estado | La oferta |
+| --- | --- |
+| `rejected` | Se descarta, por una exclusión o por su marca. |
+| `scored` | Tiene nota en esa ejecución, pedida al modelo o reutilizada. |
+| `seen` | Se acepta pero no se pudo puntuar: la respuesta del modelo falló dos veces con `score.*`. |
+
+La ejecución guarda todo al final, en una sola transacción. Si para con un error de carga, de la base de datos o `model.*`, la base de datos queda como estaba.
+
+Una oferta del fichero es una oferta guardada si cumple las reglas de las duplicadas de [Seleccionar las ofertas](#seleccionar-las-ofertas): el mismo `offer_id`, la misma `url`, o a la vez el mismo `title`, `company` y `location`, con las mismas comparaciones de texto; si a alguna de las dos le falta `location`, la última regla no se aplica.
+
+La oferta guardada conserva su primera fecha y su marca; su última fecha pasa a ser la de hoy y sus datos básicos, los del fichero. Una oferta sin coincidencia se guarda como nueva, con las dos fechas de hoy y sin marca.
+
+Si la oferta del fichero coincide con varias guardadas, cuenta la primera que se guardó. Cada oferta guardada corresponde como mucho a una del fichero, la primera en el orden del fichero: una oferta posterior que solo coincide con guardadas ya asignadas se guarda como nueva.
+
+Una oferta descartada como `duplicate` no se busca entre las guardadas ni se guarda: la representa la primera del fichero con la que coincide. Si su `offer_id` es distinto del de esa primera, no queda en la base de datos.
+
+Una oferta aceptada cuya nota guardada tiene la misma huella que la de la ejecución usa esa nota sin pedirla al modelo. La huella cambia si cambia cualquier dato de la oferta, del perfil o de los criterios, o el modelo (`OLLAMA_MODEL`); la dirección de Ollama no forma parte de ella. Con otra huella, la oferta se puntúa de nuevo y la nota nueva sustituye a la guardada. Si no se puede puntuar de nuevo, su estado pasa a `seen` y la nota guardada se conserva, sin reutilizarse mientras su huella no coincida. Una oferta descartada o marcada también conserva su nota guardada: si vuelve a competir y la huella coincide, se reutiliza.
+
+La marca dice qué ha hecho la persona con una oferta guardada: `applied` si ya ha aplicado y `not_interested` si no le interesa. `build_mark_offer` crea el caso de uso que pone la marca, o la cambia por la nueva, y `build_unmark_offer` el que la quita; los dos aceptan `database_path`. La oferta se identifica por su `offer_id`, el que muestran las listas del notebook. Una descartada como `duplicate` se marca con el `offer_id` de la primera con la que coincide, el que aparece como detalle de `duplicate`; con su propio `offer_id`, si es distinto, marcarla da `mark.unknown`:
+
+```sh
+uv run python -c "from job_helper.composition import build_mark_offer; print(build_mark_offer().execute(offer_id='<offer_id>', mark='not_interested'))"
+uv run python -c "from job_helper.composition import build_unmark_offer; print(build_unmark_offer().execute(offer_id='<offer_id>'))"
+```
+
+Los dos devuelven `OfferMarkSummary`, con `offer_id`, `url`, `title`, `company` y `mark`, la marca resultante o `None`. Quitar la marca a una oferta sin marca no cambia nada. El `offer_id` se compara con las mismas comparaciones de texto que las duplicadas; si coincide con varias guardadas, se marca la primera que se guardó. Marcar o desmarcar cambia solo la marca: el estado, las fechas, los datos y la nota guardados quedan como estaban. La ejecución siguiente descarta la oferta marcada con el motivo de su marca, no la puntúa y no la cuenta entre las mejores ni entre las que quedan fuera; sin marca, la oferta vuelve a competir como las demás.
+
+Una marca puesta, cambiada o quitada mientras corre una ejecución de `build_select_and_score_offers` se conserva: al terminar, esa ejecución guarda todo salvo la marca de las ofertas que ya estaban guardadas. La ejecución decide con la marca que leyó al empezar, así que la nueva cuenta desde la ejecución siguiente; hasta entonces, el estado guardado de la oferta puede no corresponder a su marca.
+
+Los errores de la base de datos y de las marcas son `DomainError` y sus mensajes no copian el `offer_id`, la marca ni ningún valor de la base de datos. `build_select_and_score_offers` lee la base de datos después de cargar `profile.md`, `criteria.yaml` y `offers.yaml`, así que un error de carga de esos ficheros sube antes, y `store.malformed` sube antes de llamar al modelo. `build_mark_offer` comprueba la marca antes de leer la base de datos.
+
+| Código | `kind` | Cuándo | `source` y `field` |
+| --- | --- | --- | --- |
+| `store.malformed` | `VALIDATION` | El fichero no es una base de datos SQLite o está dañado, su versión de esquema no es la esperada, la tabla no tiene las columnas esperadas o un valor guardado no tiene la forma esperada: `offer_id`, `url`, `title`, `company` o `location` que no son texto, un estado, una marca, una fecha, el total, los aspectos o la huella de la nota. | `source`: la ruta de la base de datos, tal como se pasó. `field`: la columna del valor que falla, o vacío. |
+| `mark.unknown` | `NOT_FOUND` | Ninguna oferta guardada tiene ese `offer_id`, también si está vacío o si la base de datos no existe. | `field`: `offer_id`. |
+| `mark.invalid` | `VALIDATION` | La marca no es `applied` ni `not_interested`. | `field`: `mark`. |
+
+El error que traduce un fallo de SQLite o de un valor guardado conserva su causa. Otro fallo de SQLite o del sistema de ficheros, como una base de datos bloqueada por otro proceso o la falta de permiso, sube sin traducir.
+
+Para empezar de cero se borra la base de datos; con ella se pierden las marcas y las notas guardadas, y la ejecución siguiente la crea de nuevo:
+
+```sh
+rm data/offers.sqlite3
+```
 
 ### Usar el notebook
 
-`notebooks/select_and_score_offers.ipynb` ejecuta `build_select_and_score_offers` y muestra su resultado. Necesita `profile.md`, `criteria.yaml` y `offers.yaml` en la raíz del repositorio y Ollama arrancado con el modelo instalado. Carga `.env` de la raíz del repositorio, así que no hace falta `--env-file`, y no sustituye las variables que ya tiene el entorno del proceso. Con el kernel abierto, una variable que se añade a `.env` y que el kernel aún no tiene entra al volver a ejecutar la celda que carga `.env` y las que le siguen. Una variable ya cargada conserva su valor aunque se cambie o se borre en `.env`, hasta que se reinicia el kernel y se vuelven a ejecutar las celdas.
+`notebooks/select_and_score_offers.ipynb` ejecuta `build_select_and_score_offers` y muestra su resultado. Necesita `profile.md`, `criteria.yaml` y `offers.yaml` en la raíz del repositorio y Ollama arrancado con el modelo instalado. Guarda el estado de las ofertas en `data/offers.sqlite3`, como [Estado guardado de las ofertas](#estado-guardado-de-las-ofertas). Carga `.env` de la raíz del repositorio, así que no hace falta `--env-file`, y no sustituye las variables que ya tiene el entorno del proceso. Con el kernel abierto, una variable que se añade a `.env` y que el kernel aún no tiene entra al volver a ejecutar la celda que carga `.env` y las que le siguen. Una variable ya cargada conserva su valor aunque se cambie o se borre en `.env`, hasta que se reinicia el kernel y se vuelven a ejecutar las celdas.
 
 Para abrirlo en el navegador y ejecutar sus celdas en orden:
 
@@ -242,7 +295,7 @@ uv run jupyter execute notebooks/select_and_score_offers.ipynb
 uv run jupyter nbconvert --to markdown --execute --stdout notebooks/select_and_score_offers.ipynb
 ```
 
-El notebook muestra cuatro listas con título, una por grupo del resultado, y «Lista vacía.» si un grupo no tiene ofertas. De cada oferta muestra el título, la empresa y el enlace, y además:
+El notebook muestra cuatro listas con título, una por grupo del resultado, y «Lista vacía.» si un grupo no tiene ofertas. De cada oferta muestra el título, la empresa, el `offer_id` y el enlace, y además:
 
 - Las mejores: el total, con dos decimales, y la nota y el motivo de cada aspecto.
 - Las puntuadas que quedan fuera: el total y el motivo, `below_threshold` o `best_limit`.
@@ -251,13 +304,17 @@ El notebook muestra cuatro listas con título, una por grupo del resultado, y «
 
 Si la ejecución lanza `DomainError`, como un error de carga de los ficheros o un `model.*`, el notebook muestra el texto del error, sin traza, y no muestra las listas. Cualquier otro error sube con la traza de Python. El notebook no filtra, ordena ni calcula: solo carga `.env`, llama a la raíz de composición y muestra los campos del resultado.
 
+La última celda define `mark_offer(offer_id, mark)` y `unmark_offer(offer_id)`, que usan `build_mark_offer` y `build_unmark_offer` y muestran el título, la empresa, el `offer_id`, el enlace y la marca resultante, o «sin marca». Ninguna celda las llama: ejecutar el notebook entero no marca ni desmarca nada. Para marcar o desmarcar, se añade al final una celda con la llamada y el `offer_id` que muestran las listas, como `mark_offer("<offer_id>", "not_interested")`, y se ejecuta; la marca cuenta desde la siguiente ejecución de la celda que selecciona y puntúa. Si la llamada lanza `DomainError`, el notebook muestra su texto sin traza.
+
+Antes de guardar el notebook en git, borra la celda añadida para marcar, o descártala con `git restore` (abajo). Si una celda llama a `mark_offer`, `unmark_offer`, `build_mark_offer` o `build_unmark_offer` fuera de las dos funciones, `uv run pytest` falla.
+
 El notebook se versiona sin salidas ni números de ejecución, con el formato que escribe Jupyter y con la versión de Python con la que se guardó en `language_info.version`. Con un kernel de esa versión, ejecutarlo y borrar después las salidas lo deja igual que el versionado; con otra versión, cambia `language_info.version`. Después de ejecutarlo en Jupyter Lab, y antes de guardarlo en git, las salidas se borran con:
 
 ```sh
 uv run jupyter nbconvert --clear-output --inplace notebooks/select_and_score_offers.ipynb
 ```
 
-Si no se ha cambiado el código del notebook, una ejecución, con su cambio de `language_info.version` si lo hay, se descarta con el comando siguiente. Devuelve el fichero a lo que tiene el índice de git: descarta todos los cambios no añadidos con `git add`, también los que no son de la ejecución, y conserva los añadidos:
+Si el notebook no tiene cambios que conservar, una ejecución, con su cambio de `language_info.version` si lo hay, y las celdas añadidas para marcar se descartan con el comando siguiente. Devuelve el fichero a lo que tiene el índice de git: descarta todos los cambios no añadidos con `git add`, también los que no son de la ejecución, y conserva los añadidos:
 
 ```sh
 git restore notebooks/select_and_score_offers.ipynb

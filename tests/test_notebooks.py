@@ -186,6 +186,73 @@ def test_notebook_loads_env_and_runs_use_case() -> None:
     )
 
 
+MARK_HELPERS = {
+    "mark_offer": (["offer_id", "mark"], "build_mark_offer"),
+    "unmark_offer": (["offer_id"], "build_unmark_offer"),
+}
+
+
+def _functions(nodes: list[ast.AST]) -> dict[str, ast.FunctionDef]:
+    return {node.name: node for node in nodes if isinstance(node, ast.FunctionDef)}
+
+
+def test_notebook_defines_mark_helpers() -> None:
+    # Escenario 13 y RF-10
+    nodes = _nodes()
+    imports = {
+        (node.module, alias.name)
+        for node in nodes
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+    }
+    functions = _functions(nodes)
+
+    for name, (arguments, builder) in MARK_HELPERS.items():
+        assert ("job_helper.composition", builder) in imports
+        function = functions[name]
+        assert [argument.arg for argument in function.args.args] == arguments
+        # Todo va dentro del `try`, y el error se muestra sin traza.
+        [attempt] = function.body
+        assert isinstance(attempt, ast.Try)
+        [build] = _calls(list(ast.walk(attempt)), builder)
+        assert build.args == []
+        assert build.keywords == []
+        [handler] = attempt.handlers
+        assert ast.unparse(handler.type) == "DomainError"
+        assert [ast.unparse(line) for line in handler.body] == [
+            f"print({handler.name})"
+        ]
+
+
+def test_notebook_does_not_call_mark_helpers() -> None:
+    # Escenario 13 y RF-10: ejecutar el notebook entero no marca nada.
+    names = {*MARK_HELPERS, *(builder for _, builder in MARK_HELPERS.values())}
+    nodes = _nodes()
+    inside = {
+        id(node)
+        for name, function in _functions(nodes).items()
+        if name in MARK_HELPERS
+        for node in ast.walk(function)
+    }
+
+    assert [
+        ast.unparse(node)
+        for node in nodes
+        if isinstance(node, ast.Name) and node.id in names and id(node) not in inside
+    ] == []
+
+
+def test_notebook_shows_offer_id() -> None:
+    # RF-10
+    shown = {
+        ast.unparse(node)
+        for node in ast.walk(_functions(_nodes())["show_offer"])
+        if isinstance(node, ast.Attribute)
+    }
+
+    assert "offer.offer_id" in shown
+
+
 def test_git_does_not_ignore_notebook() -> None:
     # Escenario 12. `check-ignore` sale con 1 cuando ninguna regla ignora la ruta.
     result = subprocess.run(

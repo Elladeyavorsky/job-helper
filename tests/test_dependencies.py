@@ -73,6 +73,18 @@ def test_contract_keeps_libraries_out_of_inner_layers() -> None:
         contract["type"] == "forbidden"
         and set(contract["source_modules"])
         == {"job_helper.domain", "job_helper.application"}
-        and set(contract["forbidden_modules"]) == {"yaml", "pydantic"}
+        and set(contract["forbidden_modules"]) == {"yaml", "pydantic", "sqlite3"}
         for contract in contracts
     )
+
+
+def test_only_storage_imports_sqlite3() -> None:
+    # RNF-02
+    package = Path(__file__).resolve().parents[1] / "src" / "job_helper"
+    pattern = re.compile(r"^\s*(from|import)\s+sqlite3\b", re.MULTILINE)
+
+    assert [
+        path.relative_to(package).as_posix()
+        for path in package.rglob("*.py")
+        if pattern.search(path.read_text(encoding="utf-8"))
+    ] == ["infrastructure/storage/sqlite_offer_store.py"]
