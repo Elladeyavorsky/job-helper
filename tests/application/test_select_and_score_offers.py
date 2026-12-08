@@ -3,6 +3,7 @@
 from collections.abc import Callable, Sequence
 from dataclasses import FrozenInstanceError, asdict, replace
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -47,6 +48,7 @@ from job_helper.domain import (
     domain_error,
     scoring_fingerprint,
 )
+from job_helper.infrastructure.storage import SqliteOfferStore
 
 BEFORE = date(2026, 1, 10)
 TODAY = date(2026, 2, 20)
@@ -257,8 +259,16 @@ class FakeStore(OfferStore):
         stored = {item.key: item for item in self.offers}
         for item in offers:
             key = len(stored) + 1 if item.key is None else item.key
-            stored[key] = replace(item, key=key)
+            # La marca de una ya guardada no se escribe, como pide el puerto.
+            mark = item.mark if item.key is None else stored[key].mark
+            stored[key] = replace(item, key=key, mark=mark)
         self.offers = tuple(stored.values())
+
+    def save_offer_mark(self, key: int, mark: OfferMark | None) -> None:
+        self.offers = tuple(
+            replace(item, mark=mark) if item.key == key else item
+            for item in self.offers
+        )
 
     def by_id(self) -> dict[str, TrackedOffer]:
         return {item.identity.offer_id: item for item in self.offers}
@@ -268,7 +278,7 @@ def _use_case(
     calls: list[str],
     *offers: Offer,
     scorer: FakeScorer | None = None,
-    store: FakeStore | None = None,
+    store: OfferStore | None = None,
     profiles: FakeProfileSource | None = None,
     criteria: FakeCriteriaSource | None = None,
     today: Callable[[], date] = lambda: TODAY,
@@ -936,3 +946,76 @@ def test_unscored_offer_keeps_stored_score() -> None:
     _use_case(calls, _offer("a"), scorer=scorer, store=store).execute()
 
     assert _requested(scorer) == ["a"]
+
+
+class ActingScorer(FakeScorer):
+    """Antes de puntuar la oferta `during` llama a `act`: la ejecución está a medias."""
+
+    def __init__(self, during: str, act: Callable[[], object]) -> None:
+        super().__init__([])
+        self._during = during
+        self._act = act
+
+    def score_aspects(
+        self, *, offer: Offer, profile: Profile, criteria: Criteria
+    ) -> tuple[AspectScore, ...]:
+        if offer.offer_id == self._during:
+            self._act()
+        return super().score_aspects(offer=offer, profile=profile, criteria=criteria)
+
+
+def _stored_a(store: OfferStore) -> TrackedOffer:
+    return next(
+        item for item in store.load_tracked_offers() if item.identity.offer_id == "a"
+    )
+
+
+def _store_with_a(tmp_path: Path, mark: str | None) -> SqliteOfferStore:
+    """Almacén real con «a» guardada en una ejecución anterior."""
+    store = SqliteOfferStore(tmp_path / "offers.sqlite3")
+    _use_case([], _offer("a"), store=store, today=lambda: BEFORE).execute()
+    if mark:
+        MarkOffer(store=store).execute(offer_id="a", mark=mark)
+    return store
+
+
+@pytest.mark.parametrize(
+    ("before", "during", "status"),
+    [
+        (None, "applied", OfferStatus.SCORED),
+        ("applied", "not_interested", OfferStatus.REJECTED),
+    ],
+    ids=["put", "changed"],
+)
+def test_mark_changed_during_run_is_kept(
+    tmp_path: Path, before: str | None, during: str, status: OfferStatus
+) -> None:
+    store = _store_with_a(tmp_path, before)
+    # «b» es nueva: se puntúa después de leer las guardadas y antes de guardar.
+    scorer = ActingScorer(
+        "b", lambda: MarkOffer(store=store).execute(offer_id="a", mark=during)
+    )
+
+    _use_case([], _offer("a"), _offer("b"), scorer=scorer, store=store).execute()
+
+    assert _requested(scorer) == ["b"]
+    stored = _stored_a(store)
+    assert stored.mark is OfferMark(during)
+    # El estado es el que decidió la ejecución con la marca que leyó (CB-01).
+    assert (stored.status, stored.last_seen) == (status, TODAY)
+
+
+def test_mark_removed_during_run_is_kept(tmp_path: Path) -> None:
+    store = _store_with_a(tmp_path, "applied")
+    scorer = ActingScorer("b", lambda: UnmarkOffer(store=store).execute(offer_id="a"))
+
+    result = _use_case(
+        [], _offer("a"), _offer("b"), scorer=scorer, store=store
+    ).execute()
+
+    assert _requested(scorer) == ["b"]
+    # La ejecución en curso decide con la marca que leyó al empezar (CB-01).
+    assert _ids(result.rejected) == ["a"]
+    stored = _stored_a(store)
+    assert stored.mark is None
+    assert (stored.status, stored.last_seen) == (OfferStatus.REJECTED, TODAY)

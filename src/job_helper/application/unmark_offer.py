@@ -15,6 +15,5 @@ class UnmarkOffer:
         tracked = find_by_offer_id(self._store.load_tracked_offers(), offer_id)
         if tracked is None:
             fail("mark", "unknown", field="offer_id")
-        unmarked = tracked.with_mark(None)
-        self._store.save_tracked_offers((unmarked,))
-        return summarize_mark(unmarked)
+        self._store.save_offer_mark(tracked.key, None)
+        return summarize_mark(tracked.with_mark(None))

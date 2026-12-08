@@ -60,6 +60,7 @@ class FakeStore(OfferStore):
         self._error = error
         self.loads = 0
         self.saves: list[tuple[TrackedOffer, ...]] = []
+        self.mark_saves: list[tuple[int, OfferMark | None]] = []
 
     def load_tracked_offers(self) -> tuple[TrackedOffer, ...]:
         self.loads += 1
@@ -71,6 +72,13 @@ class FakeStore(OfferStore):
         self.saves.append(tuple(offers))
         changed = {item.key: item for item in offers}
         self.offers = tuple(changed.get(item.key, item) for item in self.offers)
+
+    def save_offer_mark(self, key: int, mark: OfferMark | None) -> None:
+        self.mark_saves.append((key, mark))
+        self.offers = tuple(
+            replace(item, mark=mark) if item.key == key else item
+            for item in self.offers
+        )
 
 
 def _mark(store: FakeStore, offer_id: str) -> OfferMarkSummary:
@@ -100,8 +108,9 @@ def test_marks_offer(mark: str) -> None:
 
     assert summary == _summary(mark)
     assert type(summary.mark) is str
-    # Solo cambia la marca de esa oferta; el estado y la nota se conservan.
-    assert store.saves == [(replace(target, mark=OfferMark(mark)),)]
+    # Solo se guarda la marca de esa oferta, no la fila entera.
+    assert store.mark_saves == [(1, OfferMark(mark))]
+    assert store.saves == []
     assert store.offers[1] == other
 
 
@@ -130,7 +139,8 @@ def test_unmarks_offer(mark: OfferMark | None) -> None:
     summary = _unmark(store, "a")
 
     assert summary == _summary(None)
-    assert store.offers == (replace(target, mark=None),)
+    assert store.mark_saves == [(1, None)]
+    assert store.saves == []
 
 
 @pytest.mark.parametrize("change", [_mark, _unmark], ids=["mark", "unmark"])
@@ -145,6 +155,7 @@ def test_unknown_offer_id(change, offer_id: str) -> None:
     assert raised.value.field == "offer_id"
     assert "otra-oferta" not in str(raised.value)
     assert store.saves == []
+    assert store.mark_saves == []
 
 
 @pytest.mark.parametrize("mark", ["descartada", "", "Applied"])
@@ -161,6 +172,7 @@ def test_invalid_mark(mark: str) -> None:
     # La marca se comprueba antes de leer las guardadas.
     assert store.loads == 0
     assert store.saves == []
+    assert store.mark_saves == []
 
 
 @pytest.mark.parametrize("change", [_mark, _unmark], ids=["mark", "unmark"])
@@ -172,7 +184,7 @@ def test_offer_id_compares_as_text_and_takes_first_saved(change) -> None:
     summary = change(store, " OFERTA ÚNICA ")
 
     assert summary.offer_id == "Oferta  Única"
-    assert [item.key for item in store.saves[0]] == [1]
+    assert [key for key, _ in store.mark_saves] == [1]
     assert store.offers[1] == second
 
 
@@ -186,3 +198,4 @@ def test_store_error_is_raised(change) -> None:
 
     assert raised.value is error
     assert store.saves == []
+    assert store.mark_saves == []

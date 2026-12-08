@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from typing import Protocol
 
-from job_helper.domain import TrackedOffer
+from job_helper.domain import OfferMark, TrackedOffer
 
 
 class OfferStore(Protocol):
@@ -17,5 +17,16 @@ class OfferStore(Protocol):
         ...
 
     def save_tracked_offers(self, offers: Sequence[TrackedOffer]) -> None:
-        """Inserta las de `key=None` y actualiza las demás, todas o ninguna."""
+        """Inserta las de `key=None` y actualiza las demás, todas o ninguna.
+
+        Una nueva se guarda con su marca; en las demás se actualiza todo salvo la
+        marca, que puede haber cambiado desde que se leyeron.
+        """
+        ...
+
+    def save_offer_mark(self, key: int, mark: OfferMark | None) -> None:
+        """Cambia solo la marca de la guardada con esa `key`; `None` la quita.
+
+        Si ninguna tiene esa `key`, no cambia nada.
+        """
         ...

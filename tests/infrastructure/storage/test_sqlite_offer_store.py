@@ -139,8 +139,83 @@ def test_save_updates_by_key_and_keeps_the_rest(tmp_path: Path) -> None:
     store.save_tracked_offers((changed, _tracked("c")))
     loaded = store.load_tracked_offers()
 
-    assert loaded[:2] == (changed, second)
+    # La marca de una oferta ya guardada no se escribe aquí.
+    assert loaded[:2] == (replace(changed, mark=first.mark), second)
     assert [offer.identity.offer_id for offer in loaded] == ["a", "b", "c"]
+
+
+@pytest.mark.parametrize(
+    ("read", "current"),
+    [
+        (None, OfferMark.APPLIED),
+        (OfferMark.APPLIED, OfferMark.NOT_INTERESTED),
+        (OfferMark.APPLIED, None),
+    ],
+    ids=["put", "changed", "removed"],
+)
+def test_save_keeps_stored_mark(
+    tmp_path: Path, read: OfferMark | None, current: OfferMark | None
+) -> None:
+    store = SqliteOfferStore(_database(tmp_path))
+    store.save_tracked_offers((_tracked("a", mark=read),))
+    (stale,) = store.load_tracked_offers()
+    store.save_offer_mark(stale.key, current)
+    seen = replace(stale, status=OfferStatus.SEEN, last_seen=date(2026, 5, 6))
+
+    store.save_tracked_offers((seen,))
+
+    assert store.load_tracked_offers() == (replace(seen, mark=current),)
+
+
+@pytest.mark.parametrize(
+    ("before", "mark"),
+    [(None, OfferMark.APPLIED), (OfferMark.APPLIED, None)],
+    ids=["put", "remove"],
+)
+def test_save_offer_mark_changes_only_mark(
+    tmp_path: Path, before: OfferMark | None, mark: OfferMark | None
+) -> None:
+    path = _database(tmp_path)
+    store = SqliteOfferStore(path)
+    store.save_tracked_offers((_tracked("a", mark=before), _tracked("b", mark=before)))
+    read, other = store.load_tracked_offers()
+    # Una ejecución guarda datos nuevos después de esa lectura.
+    run = replace(
+        read,
+        identity=replace(read.identity, title="otro título"),
+        status=OfferStatus.REJECTED,
+        last_seen=date(2026, 5, 6),
+        score=replace(SCORE, total=55.0, fingerprint="otra huella"),
+    )
+    store.save_tracked_offers((run,))
+
+    store.save_offer_mark(read.key, mark)
+
+    assert store.load_tracked_offers() == (replace(run, mark=mark), other)
+    assert _execute(path, "PRAGMA user_version") == [(1,)]
+
+
+def test_save_offer_mark_without_row_changes_nothing(tmp_path: Path) -> None:
+    # CB-02
+    store = SqliteOfferStore(_saved(tmp_path))
+    before = store.load_tracked_offers()
+
+    store.save_offer_mark(before[0].key + 1, OfferMark.APPLIED)
+
+    assert store.load_tracked_offers() == before
+
+
+def test_save_offer_mark_on_unreadable_file(tmp_path: Path) -> None:
+    # CB-02
+    path = _database(tmp_path)
+    path.write_text(SECRET * 100, encoding="utf-8")
+    before = path.read_bytes()
+
+    with pytest.raises(DomainError) as caught:
+        SqliteOfferStore(path).save_offer_mark(1, OfferMark.APPLIED)
+
+    _assert_malformed(caught, path)
+    assert path.read_bytes() == before
 
 
 @pytest.mark.parametrize("statement", [None, "CREATE TABLE other (x)"])
@@ -167,7 +242,7 @@ def test_failed_save_changes_nothing(tmp_path: Path) -> None:
     # RNF-04
     store = SqliteOfferStore(_saved(tmp_path))
     before = store.load_tracked_offers()
-    changed = replace(before[0], mark=OfferMark.APPLIED)
+    changed = replace(before[0], status=OfferStatus.REJECTED)
 
     # Un fallo que no es de un fichero ilegible sube sin traducir (CB-10).
     with pytest.raises(sqlite3.IntegrityError):
@@ -201,9 +276,10 @@ def test_connections_are_closed(
     store = SqliteOfferStore(_database(tmp_path))
 
     store.save_tracked_offers((_tracked("a"),))
-    store.load_tracked_offers()
+    (saved,) = store.load_tracked_offers()
+    store.save_offer_mark(saved.key, OfferMark.APPLIED)
 
-    assert len(opened) == 2
+    assert len(opened) == 3
     for connection in opened:
         with pytest.raises(sqlite3.ProgrammingError):
             connection.execute("SELECT 1")

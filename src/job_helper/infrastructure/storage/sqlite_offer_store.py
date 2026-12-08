@@ -49,11 +49,13 @@ _INSERT = (
     f"INSERT INTO tracked_offers ({', '.join(_COLUMNS)}) "
     f"VALUES ({', '.join(f':{name}' for name in _COLUMNS)})"
 )
+# Sin `mark`: solo la cambia `_UPDATE_MARK`.
 _UPDATE = (
     "UPDATE tracked_offers SET "
-    + ", ".join(f"{name} = :{name}" for name in _COLUMNS)
+    + ", ".join(f"{name} = :{name}" for name in _COLUMNS if name != "mark")
     + " WHERE id = :id"
 )
+_UPDATE_MARK = "UPDATE tracked_offers SET mark = :mark WHERE id = :id"
 
 # Principio de los nombres de error de SQLite que dicen que el fichero no se puede
 # leer. Los demás, como una base de datos bloqueada, son errores técnicos.
@@ -85,6 +87,10 @@ class SqliteOfferStore(OfferStore):
             for offer in offers:
                 statement = _INSERT if offer.key is None else _UPDATE
                 connection.execute(statement, _to_row(offer))
+
+    def save_offer_mark(self, key: int, mark: OfferMark | None) -> None:
+        with self._connect() as connection, connection:
+            connection.execute(_UPDATE_MARK, {"id": key, "mark": _mark_value(mark)})
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -205,6 +211,11 @@ def _to_aspect(item: object) -> AspectScore:
     return AspectScore(aspect=RubricAspect(item["aspect"]), score=score, reason=reason)
 
 
+def _mark_value(mark: OfferMark | None) -> str | None:
+    """Texto de la columna `mark`."""
+    return None if mark is None else mark.value
+
+
 def _to_row(offer: TrackedOffer) -> dict[str, object]:
     """Valores de cada columna, y `id` para actualizar."""
     score = offer.score
@@ -216,7 +227,7 @@ def _to_row(offer: TrackedOffer) -> dict[str, object]:
         "company": offer.identity.company,
         "location": offer.identity.location,
         "status": offer.status.value,
-        "mark": None if offer.mark is None else offer.mark.value,
+        "mark": _mark_value(offer.mark),
         "first_seen": offer.first_seen.isoformat(),
         "last_seen": offer.last_seen.isoformat(),
         "total": None if score is None else score.total,
