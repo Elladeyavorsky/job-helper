@@ -35,6 +35,10 @@ _REASONS = {
 # Tokens de contexto que se piden a Ollama para que quepan perfil y oferta.
 _CONTEXT_TOKENS = 8192
 
+# Segundos para conectar y, en lo demás, de cada espera sin recibir datos: una
+# respuesta larga que sigue llegando no se corta.
+_TIMEOUT = httpx.Timeout(300, connect=10)
+
 
 def create_chat_model(*, model: str, base_url: str) -> ChatOllama:
     """Crea el modelo de chat sin conectarse."""
@@ -46,7 +50,11 @@ def create_chat_model(*, model: str, base_url: str) -> ChatOllama:
         format=ScoringAnswer.model_json_schema(),
         # Ni los proxies del entorno ni una redirección sacan la petición de
         # la dirección configurada.
-        client_kwargs={"trust_env": False, "follow_redirects": False},
+        client_kwargs={
+            "trust_env": False,
+            "follow_redirects": False,
+            "timeout": _TIMEOUT,
+        },
     )
 
 
@@ -89,9 +97,10 @@ class OllamaOfferScorer:
             # perfil y la oferta a otro servicio.
             with tracing_context(enabled=False):
                 return self._chat_model.invoke(messages).content
-        # El cliente lanza `ConnectionError`, salvo en las respuestas en
-        # streaming, donde deja salir las excepciones de httpx.
-        except (ConnectionError, httpx.ConnectError, httpx.ConnectTimeout) as error:
+        # El cliente de `ollama` solo convierte `httpx.ConnectError` en
+        # `ConnectionError`, y no en las respuestas en streaming; los demás
+        # fallos de httpx salen tal cual.
+        except (ConnectionError, httpx.TransportError) as error:
             fail(
                 "model",
                 "unreachable",

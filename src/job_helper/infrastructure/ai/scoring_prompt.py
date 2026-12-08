@@ -8,7 +8,8 @@ from job_helper.domain import Criteria, Offer, Preferences, Profile, RubricAspec
 
 _ASPECT_MEANINGS = {
     RubricAspect.ROLE_FIT: (
-        "cuánto se parece el puesto y sus tareas a lo que busca la persona"
+        "cuánto se parece el puesto y sus tareas a los roles que se buscan "
+        "y a lo que busca la persona en su perfil"
     ),
     RubricAspect.STACK_FIT: (
         "cuánto coinciden las tecnologías pedidas con las que domina o está aprendiendo"
@@ -30,13 +31,17 @@ def build_scoring_messages(
     *, offer: Offer, profile: Profile, criteria: Criteria
 ) -> list[BaseMessage]:
     """Mensajes de sistema y de usuario; sin los pesos ni el umbral."""
+    # Cada rol una vez, en el orden de su primera aparición.
+    roles = tuple(
+        dict.fromkeys(role for search in criteria.searches for role in search.roles)
+    )
     return [
         SystemMessage(content=_instructions()),
         HumanMessage(
             content="\n\n".join(
                 (
                     _profile_text(profile),
-                    _preferences_text(criteria.preferences),
+                    _preferences_text(criteria.preferences, roles),
                     _guidance_text(criteria),
                     _offer_text(offer),
                 )
@@ -81,10 +86,11 @@ def _profile_text(profile: Profile) -> str:
     return f"# Perfil\n\n{body}"
 
 
-def _preferences_text(preferences: Preferences) -> str:
+def _preferences_text(preferences: Preferences, roles: Sequence[str]) -> str:
     low, high = preferences.salary.desired
     own_product = "sí" if preferences.prefers_own_product else "no"
     lines = (
+        ("Roles que se buscan", _joined(roles)),
         ("Niveles", _joined(preferences.levels)),
         ("Modalidades (de más a menos preferida)", _ranked(preferences.modalities)),
         ("Lugares para híbrido", _joined(preferences.hybrid_locations)),

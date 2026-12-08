@@ -172,3 +172,46 @@ def test_messages_leave_out_threshold() -> None:
     assert "fit_threshold" not in text
     for number in (73, 37, 23, 13, 11, 9, 7):
         assert not re.search(rf"\b{number}\b", text)
+
+
+def test_searched_roles_are_sent_once() -> None:
+    # Escenario 5, RF-03, RNF-03 y CB-03 de la revisión
+    criteria = _criteria()
+    searches = (
+        Search(
+            roles=("rol-zeta", "rol-beta"),
+            locations=("busqueda-lugar-uno",),
+            modality=Modality.ONSITE,
+            posted_within="r604800",
+        ),
+        # Repite un rol y añade dos; el que solo cambia en mayúsculas es otro.
+        Search(
+            roles=("rol-zeta", "rol-alfa", "Rol-beta"),
+            locations=("busqueda-lugar-dos",),
+            modality=Modality.ONSITE,
+            posted_within="r604800",
+        ),
+    )
+    limits = replace(criteria.limits, max_searches=5)
+    system, user = build_scoring_messages(
+        offer=OFFER,
+        profile=PROFILE,
+        criteria=replace(criteria, searches=searches, limits=limits),
+    )
+
+    (line,) = [line for line in user.content.splitlines() if "rol-zeta" in line]
+    _, value = line.split(": ", 1)
+    assert value.split(", ") == ["rol-zeta", "rol-beta", "rol-alfa", "Rol-beta"]
+    text = f"{system.content}\n{user.content}"
+    assert text.count("rol-zeta") == 1
+    for left_out in ("busqueda-lugar", Modality.ONSITE.value, "r604800"):
+        assert left_out not in text
+
+    # `role_fit` nombra esos roles además del perfil.
+    (meaning,) = [
+        line
+        for line in system.content.splitlines()
+        if line.startswith(f"- {RubricAspect.ROLE_FIT.value}:")
+    ]
+    assert "roles" in meaning
+    assert "perfil" in meaning

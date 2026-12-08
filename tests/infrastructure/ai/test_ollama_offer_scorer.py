@@ -7,7 +7,7 @@ transporte de httpx.
 import json
 import re
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
@@ -260,10 +260,13 @@ def test_error_does_not_copy_answer(content: str) -> None:
         ConnectionError("sin conexión"),
         httpx.ConnectError("sin conexión"),
         httpx.ConnectTimeout("sin conexión"),
+        httpx.ReadTimeout("sin respuesta"),
+        httpx.ReadError("lectura cortada"),
+        httpx.RemoteProtocolError("respuesta cortada"),
     ],
 )
 def test_unreachable(error: Exception) -> None:
-    # Escenario 13
+    # Escenario 13; escenario 4 y RF-02 de la revisión
     with pytest.raises(DomainError) as caught:
         _score(_scorer(FailingChatModel(responses=[], error=error)))
 
@@ -320,6 +323,11 @@ def test_create_chat_model() -> None:
     assert chat_model.temperature == 0
     assert chat_model.num_ctx == 8192
     assert chat_model.format == ScoringAnswer.model_json_schema()
+    # El cliente `httpx` que el cliente de `ollama` usa para la petición.
+    client = chat_model._client._client
+    assert client.timeout == httpx.Timeout(connect=10, read=300, write=300, pool=300)
+    assert client.trust_env is False
+    assert client.follow_redirects is False
 
 
 def test_schema_requires_every_aspect() -> None:
@@ -345,6 +353,59 @@ def test_request_goes_only_to_configured_address(transport) -> None:
     assert body["options"]["temperature"] == 0
     assert body["options"]["num_ctx"] == 8192
     assert body["format"] == ScoringAnswer.model_json_schema()
+
+
+def test_stalled_response_is_unreachable(transport) -> None:
+    # Escenario 2, RF-02 y RNF-01 de la revisión, con el cliente real
+    error = httpx.ReadTimeout("sin respuesta")
+
+    def stall(request: httpx.Request) -> httpx.Response:
+        raise error
+
+    requests = transport(stall)
+
+    with pytest.raises(DomainError) as caught:
+        _score(_scorer())
+
+    assert caught.value.code == "model.unreachable"
+    assert caught.value.source == BASE_URL
+    assert caught.value.__cause__ is error
+    # No se reintenta.
+    assert len(requests) == 1
+
+
+class CutStream(httpx.SyncByteStream):
+    """Entrega una línea de la respuesta y después se corta con `error`."""
+
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+        self.line_consumed = False
+
+    def __iter__(self) -> Iterator[bytes]:
+        part = {
+            "model": MODEL,
+            "message": {"role": "assistant", "content": "{"},
+            "done": False,
+        }
+        yield f"{json.dumps(part)}\n".encode()
+        self.line_consumed = True
+        raise self.error
+
+
+def test_cut_response_is_unreachable(transport) -> None:
+    # Escenario 3, RF-02 y RNF-01 de la revisión, con el cliente real
+    error = httpx.RemoteProtocolError("respuesta cortada")
+    stream = CutStream(error)
+    requests = transport(lambda request: httpx.Response(200, stream=stream))
+
+    with pytest.raises(DomainError) as caught:
+        _score(_scorer())
+
+    assert stream.line_consumed
+    assert caught.value.code == "model.unreachable"
+    assert caught.value.source == BASE_URL
+    assert caught.value.__cause__ is error
+    assert len(requests) == 1
 
 
 def test_missing_model_with_real_client(transport) -> None:
