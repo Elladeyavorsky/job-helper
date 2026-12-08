@@ -5,7 +5,12 @@ description = "Ayuda personal para la búsqueda de empleo"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "httpx>=0.29.0",
     "jupyter>=1.1.1",
+    "langchain-core>=1.9.2",
+    "langchain-ollama>=1.2.0",
+    "langsmith>=0.16.9",
+    "ollama>=0.6.5",
     "playwright>=1.65.2",
     "pydantic>=2.14.4",
     "pyyaml>=6.0.4",
@@ -51,19 +56,21 @@ modules = [
 # adaptador sin que la cadena indirecta rompa el contrato. Las entradas ignoradas
 # no existen hasta que el adaptador importe la librería.
 [[tool.importlinter.contracts]]
-name = "LangChain y LangGraph solo en infrastructure.ai"
+name = "LangChain, LangGraph y el cliente de Ollama solo en infrastructure.ai"
 type = "forbidden"
 source_modules = ["job_helper"]
-forbidden_modules = ["langchain", "langchain_core", "langchain_ollama", "langgraph"]
+forbidden_modules = ["langchain", "langchain_core", "langchain_ollama", "langgraph", "ollama"]
 ignore_imports = [
     "job_helper.infrastructure.ai -> langchain",
     "job_helper.infrastructure.ai -> langchain_core",
     "job_helper.infrastructure.ai -> langchain_ollama",
     "job_helper.infrastructure.ai -> langgraph",
+    "job_helper.infrastructure.ai -> ollama",
     "job_helper.infrastructure.ai.** -> langchain",
     "job_helper.infrastructure.ai.** -> langchain_core",
     "job_helper.infrastructure.ai.** -> langchain_ollama",
     "job_helper.infrastructure.ai.** -> langgraph",
+    "job_helper.infrastructure.ai.** -> ollama",
 ]
 unmatched_ignore_imports_alerting = "none"
 

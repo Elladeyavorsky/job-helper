@@ -10,6 +10,7 @@ class Kind(StrEnum):
     VALIDATION = "VALIDATION"
     NOT_FOUND = "NOT_FOUND"
     CONFLICT = "CONFLICT"
+    UNAVAILABLE = "UNAVAILABLE"
 
 
 # Cada razón con su categoría y lo que dice el mensaje. Ningún mensaje lleva valores.
@@ -23,6 +24,8 @@ _REASONS = {
     "order": (Kind.VALIDATION, "el mínimo supera al máximo"),
     "total": (Kind.VALIDATION, "los pesos no suman 100"),
     "budget": (Kind.VALIDATION, "las búsquedas planificadas superan el máximo"),
+    "unreachable": (Kind.UNAVAILABLE, "el servidor de modelos no responde"),
+    "not_installed": (Kind.NOT_FOUND, "el modelo no está instalado"),
 }
 
 # Los códigos que existen: cada etiqueta con sus razones.
@@ -46,6 +49,8 @@ _CATALOG = {
         "invalid",
         "order",
     ),
+    "score": ("malformed", "missing", "unexpected", "invalid"),
+    "model": ("unreachable", "not_installed", "invalid"),
 }
 
 

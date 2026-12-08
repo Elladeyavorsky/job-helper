@@ -24,6 +24,13 @@ CODES = [
     ("offer", "unexpected", Kind.VALIDATION),
     ("offer", "invalid", Kind.VALIDATION),
     ("offer", "order", Kind.VALIDATION),
+    ("score", "malformed", Kind.VALIDATION),
+    ("score", "missing", Kind.VALIDATION),
+    ("score", "unexpected", Kind.VALIDATION),
+    ("score", "invalid", Kind.VALIDATION),
+    ("model", "unreachable", Kind.UNAVAILABLE),
+    ("model", "not_installed", Kind.NOT_FOUND),
+    ("model", "invalid", Kind.VALIDATION),
 ]
 
 

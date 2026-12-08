@@ -1,27 +1,28 @@
 # job-helper
 
-job-helper es una ayuda personal para la búsqueda de empleo. Hoy carga y valida el perfil y los criterios de la persona, y separa las ofertas de un fichero local en aceptadas y descartadas: descarta las que no cumplen los criterios y las duplicadas. El paquete Python `job_helper` tiene tres capas: dominio, aplicación e infraestructura. La presentación es la carpeta `notebooks/`, fuera del paquete y sin notebooks. Completan la base las plantillas del perfil, de los criterios y de las ofertas, los tests, el linter y la verificación de fronteras entre capas.
+job-helper es una ayuda personal para la búsqueda de empleo. Hoy carga y valida el perfil y los criterios de la persona, separa las ofertas de un fichero local en aceptadas y descartadas (descarta las que no cumplen los criterios y las duplicadas) y puntúa ofertas con un modelo local de Ollama para quedarse con las que mejor encajan. El paquete Python `job_helper` tiene tres capas: dominio, aplicación e infraestructura. La presentación es la carpeta `notebooks/`, fuera del paquete y sin notebooks. Completan la base las plantillas del perfil, de los criterios y de las ofertas, los tests, el linter y la verificación de fronteras entre capas.
 
 ## Estado
 
 Existe:
 
 - El proyecto uv con Python 3.13 y `uv.lock` versionado.
-- El dominio, con los modelos del perfil (`Profile`), los criterios (`Criteria`) y la oferta (`Offer`), la modalidad (`remote`, `hybrid` u `onsite`), la selección de ofertas (`select_offers`) con sus motivos de descarte y el catálogo de errores. Los criterios y la oferta comprueban sus reglas al crearse.
-- La aplicación, con los casos de uso `CheckProfileAndCriteria` y `SelectOffers` y sus tres puertos, `ProfileSource`, `CriteriaSource` y `OfferSource`.
-- El adaptador `storage/`, que carga `profile.md`, `criteria.yaml` y `offers.yaml` y los valida. Los adaptadores `browser/` y `ai/` siguen vacíos.
-- La raíz de composición `composition.py`, que crea cada caso de uso con sus cargadores. Ver [Comprobar el perfil y los criterios](#comprobar-el-perfil-y-los-criterios) y [Seleccionar las ofertas](#seleccionar-las-ofertas).
+- El dominio, con los modelos del perfil (`Profile`), los criterios (`Criteria`) y la oferta (`Offer`), la modalidad (`remote`, `hybrid` u `onsite`), la selección de ofertas (`select_offers`) con sus motivos de descarte, la puntuación de ofertas (`score_offer` y `best_offers`, con los aspectos de la rúbrica en `RubricAspect`) y el catálogo de errores. Los criterios, la oferta y la nota de cada aspecto comprueban sus reglas al crearse.
+- La aplicación, con los casos de uso `CheckProfileAndCriteria`, `SelectOffers` y `ScoreOffers` y sus cuatro puertos, `ProfileSource`, `CriteriaSource`, `OfferSource` y `OfferScorer`.
+- El adaptador `storage/`, que carga `profile.md`, `criteria.yaml` y `offers.yaml` y los valida, y el adaptador `ai/`, que pide las notas de cada oferta a Ollama a través de LangChain, sin LangGraph (`OllamaOfferScorer`). El adaptador `browser/` sigue vacío.
+- La raíz de composición `composition.py`, que crea cada caso de uso con sus cargadores y, el de la puntuación, con el adaptador de Ollama. Ver [Comprobar el perfil y los criterios](#comprobar-el-perfil-y-los-criterios), [Seleccionar las ofertas](#seleccionar-las-ofertas) y [Puntuar las ofertas](#puntuar-las-ofertas).
 - La carpeta `notebooks/` de la presentación, fuera del paquete y sin notebooks.
 - Las plantillas `profile.example.md`, `criteria.example.yaml` y `offers.example.yaml`, con datos inventados. Ver [Perfil y criterios](#perfil-y-criterios) y [Ofertas](#ofertas).
 - Tests del dominio y de los casos de uso, que construyen sus datos en memoria, y tests de los tres cargadores y de la raíz de composición, que usan las plantillas y copias modificadas en un directorio temporal. Ninguno lee los ficheros reales.
+- Tests del adaptador `ai/`, que usan un modelo de chat falso de LangChain o el cliente real de Ollama con el transporte de httpx sustituido, que responde, no conecta, agota la espera o corta la respuesta sin abrir ninguna conexión. La suite pasa sin Ollama arrancado.
 - Tests que importan el paquete y sus capas, que comprueban la estructura de las plantillas y que git ignora los ficheros reales, y que comprueban las dependencias y los contratos de fronteras de `pyproject.toml`.
-- Los contratos de import-linter que protegen las fronteras entre capas y dejan PyYAML y Pydantic fuera del dominio y la aplicación.
+- Los contratos de import-linter que protegen las fronteras entre capas, dejan LangChain y el cliente de Ollama dentro del adaptador `ai/` y PyYAML y Pydantic fuera del dominio y la aplicación.
 
 Previsto:
 
 - Una lista diaria con las 5 ofertas de LinkedIn que mejor encajan con el perfil de la persona.
 - La lectura de ofertas con Playwright sobre Chrome.
-- La valoración de las ofertas con un modelo local de Ollama a través de LangChain y LangGraph.
+- Unir la selección y la puntuación en una sola ejecución. Hoy son dos casos de uso, y la puntuación recibe ofertas ya seleccionadas.
 - Un notebook de Jupyter como interfaz.
 
 ## Requisitos
@@ -30,7 +31,7 @@ Previsto:
 - [uv](https://docs.astral.sh/uv/).
 - Python 3.13. Si no está instalado, `uv sync` lo descarga según `.python-version`.
 - Google Chrome. Previsto: el proyecto aún no lo usa.
-- Ollama nativo de macOS, con el servidor en `http://localhost:11434`. Previsto: el proyecto aún no lo usa.
+- Ollama nativo de macOS, con el servidor arrancado y el modelo descargado (`ollama pull llama3.2`, o el modelo de `OLLAMA_MODEL`). Lo usa la puntuación de ofertas; ver [Configurar Ollama](#configurar-ollama).
 
 ## Instalación y comandos
 
@@ -42,7 +43,7 @@ uv run playwright install chromium
 [ -f .env ] || cp .env.example .env
 ```
 
-`.env.example` trae las claves `GITHUB_TOKEN`, `OLLAMA_BASE_URL` y `OLLAMA_MODEL`. Los valores reales van en `.env`, que no se versiona.
+`.env.example` trae las claves `GITHUB_TOKEN`, `OLLAMA_BASE_URL` y `OLLAMA_MODEL`. Los valores reales van en `.env`, que no se versiona. El código no lee `.env`; [Configurar Ollama](#configurar-ollama) explica cómo pasar sus valores al proceso.
 
 | Comprobación | Comando |
 | --- | --- |
@@ -55,7 +56,7 @@ Ruff excluye los ficheros de la instalación de APM (`.agents/`, `.claude/`, `.o
 
 ## Perfil y criterios
 
-job-helper puntuará las ofertas frente a dos ficheros de la persona, en la raíz del repositorio:
+job-helper puntúa las ofertas frente a dos ficheros de la persona, en la raíz del repositorio:
 
 - `profile.md`: el perfil en Markdown (resumen, experiencia, formación, stack, idiomas, qué busca, qué no quiere y ejemplos de ofertas).
 - `criteria.yaml`: las búsquedas, los límites, las preferencias, las exclusiones, los idiomas aceptados, las indicaciones para el modelo, la rúbrica de puntuación y sus reglas.
@@ -152,6 +153,59 @@ La carga de `offers.yaml` falla como la del perfil y los criterios: para en el p
 | `offer.unexpected` | Sobra o se repite una clave. |
 | `offer.invalid` | Un valor no tiene el tipo esperado, un texto distinto de `description` está vacío, un salario es negativo o un elemento no es un mapa. |
 | `offer.order` | `salary_min` es mayor que `salary_max`. |
+
+### Puntuar las ofertas
+
+`build_score_offers` crea el caso de uso que carga el perfil, los criterios y las ofertas, en ese orden, y pide a un modelo local de Ollama una nota para cada oferta. Sin argumentos usa `profile.md`, `criteria.yaml` y `offers.yaml` de la raíz del repositorio; `profile_path`, `criteria_path` y `offers_path` aceptan otras rutas:
+
+```sh
+uv run python -c "from job_helper.composition import build_score_offers; print(build_score_offers().execute())"
+```
+
+La entrada son ofertas ya seleccionadas: la puntuación no aplica las exclusiones ni quita duplicadas, y puntúa cada oferta del fichero en su orden, también las repetidas. `limits.max_offers_opened` no la limita. Sin ofertas, devuelve los dos grupos vacíos sin llamar al modelo.
+
+Para cada oferta, el modelo da una nota entera de 0 a 100 y un motivo breve a cada aspecto de la rúbrica: `role_fit`, `stack_fit`, `seniority`, `modality_and_location`, `salary` y `company_and_sector`. La petición lleva el perfil, la oferta, los roles de `searches`, `preferences`, `model_guidance.penalize`, `rules.missing_data_does_not_penalize` y qué mide cada aspecto; no lleva los pesos ni `fit_threshold`. De las búsquedas solo van los roles, cada uno una vez y en el orden en que aparece por primera vez; `role_fit` mide el parecido del puesto con esos roles y con lo que busca la persona en su perfil. Las modalidades de `preferences` llegan numeradas de más a menos preferida, en el orden de `criteria.yaml`. El modelo trabaja con temperatura 0, con un contexto de 8192 tokens y con la forma de la respuesta fijada por un esquema JSON.
+
+El total de una oferta es la suma de peso × nota de cada aspecto, dividida entre 100: queda entre 0 y 100 y no se redondea. Un aspecto con peso 0 se puntúa y no suma. Las mejores son las ofertas con total mayor o igual que `limits.fit_threshold`, de mayor a menor total y, a igual total, en el orden del fichero. Son como mucho 5, un límite fijo que no se configura, y pueden ser menos o ninguna.
+
+`execute()` devuelve `ScoredOffers`, con dos grupos y sin copiar el perfil ni los criterios:
+
+- `best`: las mejores. Cada una lleva `offer_id`, `url`, `title`, `company`, `total` y `aspects`, con `aspect` (la clave), `score` y `reason` por aspecto, en el orden de la rúbrica.
+- `unscored`: las ofertas no puntuadas, en el orden del fichero. Cada una lleva `offer_id`, `url`, `title`, `company` y `code`, el código `score.*` del último fallo.
+
+Si la respuesta del modelo para una oferta no es válida, se pide otra vez, una sola vez. Si la segunda también falla, la oferta pasa a `unscored` y se sigue con la siguiente; los errores `score.*` no salen como excepción. Los errores `model.*` detienen la ejecución sin reintento ni resultado parcial, también si aparecen en la segunda petición. Un error de carga de `profile.md`, `criteria.yaml` u `offers.yaml` sube con los códigos de las tablas anteriores antes de llamar al modelo. Cualquier otro fallo sube sin traducir.
+
+| Código | `kind` | Cuándo | `source` y `field` |
+| --- | --- | --- | --- |
+| `score.malformed` | `VALIDATION` | La respuesta no es texto o no es JSON, también si trae texto alrededor del JSON. | Vacíos. |
+| `score.missing` | `VALIDATION` | Falta un aspecto, o su nota o su motivo. | `field`: el aspecto, o el aspecto y la clave, como `salary.score`. |
+| `score.unexpected` | `VALIDATION` | Sobra una clave. | `field`: el aspecto que la contiene, o vacío si sobra en la raíz. El nombre de la clave no aparece. |
+| `score.invalid` | `VALIDATION` | La respuesta es JSON pero no es un objeto, como `[]`; un aspecto no es un objeto; una nota no es un entero de 0 a 100 (también un decimal o un número entre comillas), o un motivo no es texto o está vacío. | `field`: vacío si la respuesta no es un objeto, el aspecto si el aspecto no es un objeto, o el aspecto y la clave, como `salary.reason`. |
+| `model.unreachable` | `UNAVAILABLE` | Ollama no responde en la dirección configurada, no contesta dentro del límite de espera de [Configurar Ollama](#configurar-ollama) o corta la respuesta antes de terminarla. | `source`: la dirección, sin usuario ni contraseña. |
+| `model.not_installed` | `NOT_FOUND` | El modelo no está instalado en Ollama. | `source`: el modelo. |
+| `model.invalid` | `VALIDATION` | `OLLAMA_BASE_URL` no tiene una forma válida. | `field`: `OLLAMA_BASE_URL`. La dirección no aparece. |
+
+`UNAVAILABLE` es el `kind` de los fallos de un servicio que no responde. Los mensajes de error no copian el texto del perfil, de las ofertas ni de la respuesta del modelo, y el error que traduce un fallo conserva su causa, salvo `model.invalid`: esa causa podría copiar la dirección, con su usuario y su contraseña.
+
+#### Configurar Ollama
+
+| Variable | Qué fija | Valor por defecto |
+| --- | --- | --- |
+| `OLLAMA_MODEL` | El modelo de Ollama que puntúa. | `llama3.2` |
+| `OLLAMA_BASE_URL` | La dirección del servidor de Ollama, local o remoto. Un servidor remoto recibe el perfil y las ofertas. | `http://localhost:11434` |
+
+`build_score_offers` lee las dos variables del entorno del proceso al crear el caso de uso; el argumento `environ` acepta otro mapa. Si una falta, está vacía o solo tiene espacios, vale su valor por defecto; los espacios alrededor de un valor se quitan. Para usar los valores de `.env`, `uv run` los carga con `--env-file`; también se pueden dar delante del comando:
+
+```sh
+uv run --env-file .env python -c "from job_helper.composition import build_score_offers; print(build_score_offers().execute())"
+OLLAMA_MODEL=llama3.2 uv run python -c "from job_helper.composition import build_score_offers; print(build_score_offers().execute())"
+```
+
+`OLLAMA_BASE_URL` es una dirección `http` o `https` con host y, si lleva puerto, un entero de 1 a 65535; no lleva ruta, aunque admite una `/` final. Sin puerto, el cliente de Ollama usa el 80 con `http` y el 443 con `https`. Ollama escucha por defecto en el 11434, así que una dirección local lleva `:11434`, como `http://localhost:11434`. Puede llevar usuario y contraseña; si contienen `/`, `?` o `#`, van codificados como `%2F`, `%3F` y `%23`, porque sin codificar dejan su `@` fuera del host. `build_score_offers` falla con `model.invalid` antes de enviar nada si la dirección no tiene esquema, como `localhost:11434`, o tiene otro; si no tiene host; si el puerto no es válido; si lleva una ruta como `/api`, o si tiene un `@` en la consulta o en el fragmento. Una consulta o un fragmento sin `@`, como `?x=1`, se acepta, pero el cliente de Ollama lo descarta al leer la dirección: las peticiones salen sin consulta ni fragmento. La dirección no se completa ni se cambia por otra, tampoco por la de `OLLAMA_HOST`.
+
+Las peticiones solo van a la dirección de `OLLAMA_BASE_URL`: no usan los proxies del entorno, no siguen redirecciones y llevan desactivado el trazado de LangSmith aunque el entorno lo active. El código no envía el perfil ni las ofertas a ningún otro servicio. Lo que Ollama haga con ellos depende del modelo: uno de la nube de Ollama, como los terminados en `-cloud`, los reenvía fuera del ordenador, y el código no lo impide.
+
+Cada petición espera como mucho 10 segundos para conectar con Ollama y 300 segundos seguidos sin recibir datos; una respuesta que sigue llegando no se corta. Los dos límites son fijos y no se configuran. Si el modelo no está cargado en Ollama, la espera de la carga cuenta dentro de los 300 segundos: un modelo que tarda más en cargar y empezar a responder detiene la ejecución con `model.unreachable`.
 
 ## Límites del uso de LinkedIn
 

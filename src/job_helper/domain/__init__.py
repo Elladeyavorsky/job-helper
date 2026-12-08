@@ -7,6 +7,7 @@ from job_helper.domain.criteria import (
     ModelGuidance,
     Preferences,
     Rubric,
+    RubricAspect,
     SalaryPreference,
     ScoringRules,
     Search,
@@ -14,6 +15,13 @@ from job_helper.domain.criteria import (
 from job_helper.domain.errors import DomainError, Kind, domain_error, fail
 from job_helper.domain.modality import Modality
 from job_helper.domain.offer import Offer
+from job_helper.domain.offer_scoring import (
+    BEST_OFFERS_LIMIT,
+    AspectScore,
+    ScoredOffer,
+    best_offers,
+    score_offer,
+)
 from job_helper.domain.offer_selection import (
     OfferSelection,
     RejectedOffer,
@@ -24,6 +32,8 @@ from job_helper.domain.offer_selection import (
 from job_helper.domain.profile import Profile
 
 __all__ = [
+    "BEST_OFFERS_LIMIT",
+    "AspectScore",
     "Criteria",
     "DomainError",
     "Exclusions",
@@ -39,10 +49,14 @@ __all__ = [
     "Rejection",
     "RejectionReason",
     "Rubric",
+    "RubricAspect",
     "SalaryPreference",
+    "ScoredOffer",
     "ScoringRules",
     "Search",
+    "best_offers",
     "domain_error",
     "fail",
+    "score_offer",
     "select_offers",
 ]
