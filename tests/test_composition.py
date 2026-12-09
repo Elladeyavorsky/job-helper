@@ -11,6 +11,7 @@ import pytest
 from job_helper import composition
 from job_helper.application import (
     DomainError,
+    LogInToLinkedIn,
     ProfileAndCriteriaCheck,
     ScoredOffers,
     SelectedAndScoredOffers,
@@ -333,3 +334,39 @@ def test_default_paths() -> None:
     assert parameters["criteria_path"].default == REPOSITORY_ROOT / "criteria.yaml"
     assert parameters["offers_path"].default == REPOSITORY_ROOT / "offers.yaml"
     assert parameters["environ"].default is os.environ
+
+
+def test_chrome_profile_path_and_login_builder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Escenario 7 y RF-02
+    created: list[Path] = []
+
+    class RecordingSession:
+        def __init__(self, profile_path: Path) -> None:
+            created.append(profile_path)
+
+        def log_in(self) -> None:
+            pass
+
+        def check(self) -> None:
+            pass
+
+    monkeypatch.setattr(composition, "ChromeLinkedInSession", RecordingSession)
+    parameters = inspect.signature(composition.build_log_in_to_linkedin).parameters
+
+    assert composition.CHROME_PROFILE_PATH == (
+        REPOSITORY_ROOT / "data" / "chrome-profile"
+    )
+    assert parameters["profile_path"].default == composition.CHROME_PROFILE_PATH
+
+    profile = tmp_path / "chrome-profile"
+    use_case = composition.build_log_in_to_linkedin(profile_path=profile)
+
+    assert isinstance(use_case, LogInToLinkedIn)
+    assert created == [profile]
+    assert not profile.exists()
+
+    composition.build_log_in_to_linkedin()
+
+    assert created[-1] == composition.CHROME_PROFILE_PATH

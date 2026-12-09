@@ -6,6 +6,8 @@ from job_helper.application.check_profile_and_criteria import (
     ProfileAndCriteriaCheck,
 )
 from job_helper.application.criteria_source import CriteriaSource
+from job_helper.application.linkedin_session import LinkedInSession
+from job_helper.application.log_in_to_linkedin import LogInToLinkedIn
 from job_helper.application.mark_offer import MarkOffer
 from job_helper.application.offer_board import OfferBoard
 from job_helper.application.offer_scorer import OfferScorer
@@ -42,6 +44,8 @@ __all__ = [
     "DomainError",
     "LeftOutOfferSummary",
     "LinkedInReading",
+    "LinkedInSession",
+    "LogInToLinkedIn",
     "MarkOffer",
     "OfferBoard",
     "OfferMarkSummary",
