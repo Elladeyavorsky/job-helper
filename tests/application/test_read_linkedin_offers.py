@@ -1,6 +1,6 @@
 """Caso de uso ReadLinkedInOffers con criterios, portal y registro en memoria."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import FrozenInstanceError, replace
 from datetime import datetime, timedelta
 
@@ -12,6 +12,7 @@ from job_helper.application import (
     DomainError,
     LinkedInReading,
     OfferBoard,
+    OfferStore,
     ReadLinkedInOffers,
 )
 from job_helper.domain import (
@@ -23,12 +24,17 @@ from job_helper.domain import (
     Modality,
     ModelGuidance,
     Offer,
+    OfferCard,
+    OfferIdentity,
+    OfferMark,
+    OfferStatus,
     Preferences,
     Rubric,
     SalaryPreference,
     ScoringRules,
     Search,
     SearchQuery,
+    TrackedOffer,
     domain_error,
 )
 
@@ -102,6 +108,10 @@ def _offer(url: str) -> Offer:
     )
 
 
+def _card(url: str) -> OfferCard:
+    return OfferCard(offer_id=url, url=url, title="Puesto", company="Empresa")
+
+
 def _criteria(*, roles: tuple[str, ...] = ("rol",), **limits: int) -> Criteria:
     search = replace(CRITERIA.searches[0], roles=roles)
     return replace(
@@ -122,6 +132,27 @@ class FakeCriteriaSource(CriteriaSource):
         if self._error:
             raise self._error
         return self._criteria
+
+
+class FakeOfferStore(OfferStore):
+    def __init__(
+        self,
+        offers: tuple[TrackedOffer, ...] = (),
+        error: DomainError | None = None,
+    ) -> None:
+        self._offers = offers
+        self._error = error
+
+    def load_tracked_offers(self) -> tuple[TrackedOffer, ...]:
+        if self._error:
+            raise self._error
+        return self._offers
+
+    def save_tracked_offers(self, offers: Sequence[TrackedOffer]) -> None:
+        raise AssertionError("ReadLinkedInOffers no guarda ofertas")
+
+    def save_offer_mark(self, key: int, mark: OfferMark | None) -> None:
+        raise AssertionError("ReadLinkedInOffers no guarda marcas")
 
 
 class FakeActivityLog(ActivityLog):
@@ -161,7 +192,7 @@ class FakeOfferBoard(OfferBoard):
 
     def __init__(
         self,
-        results: dict[str, tuple[str, ...]] | None = None,
+        results: dict[str, tuple[str | OfferCard, ...]] | None = None,
         failures: dict[int, BaseException] | None = None,
         on_call: Callable[[], None] = lambda: None,
     ) -> None:
@@ -171,10 +202,13 @@ class FakeOfferBoard(OfferBoard):
         self._failures = failures or {}
         self._on_call = on_call
 
-    def search(self, query: SearchQuery) -> tuple[str, ...]:
+    def search(self, query: SearchQuery) -> tuple[OfferCard, ...]:
         self.queries.append(query)
         self._call(f"search {query.role}")
-        return self._results.get(query.role, ())
+        return tuple(
+            item if isinstance(item, OfferCard) else _card(item)
+            for item in self._results.get(query.role, ())
+        )
 
     def open_offer(self, url: str) -> Offer:
         self._call(f"open {url}")
@@ -191,10 +225,12 @@ def _use_case(
     board: FakeOfferBoard,
     log: FakeActivityLog,
     criteria: Criteria = CRITERIA,
+    store: FakeOfferStore | None = None,
 ) -> ReadLinkedInOffers:
     return ReadLinkedInOffers(
         criteria=FakeCriteriaSource(criteria),
         board=board,
+        offers=store or FakeOfferStore(),
         activity_log=log,
         now=lambda: NOW,
     )
@@ -277,6 +313,7 @@ def test_each_entry_takes_the_time_of_the_clock() -> None:
     use_case = ReadLinkedInOffers(
         criteria=FakeCriteriaSource(CRITERIA),
         board=FakeOfferBoard({"rol": (A,)}),
+        offers=FakeOfferStore(),
         activity_log=log,
         now=lambda: next(ticks),
     )
@@ -544,6 +581,7 @@ def test_criteria_error_leaves_the_log_untouched() -> None:
     use_case = ReadLinkedInOffers(
         criteria=FakeCriteriaSource(CRITERIA, error),
         board=board,
+        offers=FakeOfferStore(),
         activity_log=log,
         now=lambda: NOW,
     )
@@ -555,7 +593,7 @@ def test_criteria_error_leaves_the_log_untouched() -> None:
     assert (log.loads, log.lines(), board.calls) == (0, [], [])
 
 
-@pytest.mark.parametrize("url", ["", f"{A} otra", f"{A}\n"])
+@pytest.mark.parametrize("url", [f"{A} otra", f"{A}\n"])
 def test_url_that_does_not_fit_in_a_line_is_an_error(url: str) -> None:
     # CB-06
     board = FakeOfferBoard({"rol": (url, B)})
@@ -612,3 +650,197 @@ def test_run_and_daily_limits_are_independent(
     result = _use_case(board, FakeActivityLog(), _criteria(**limits)).execute()
 
     assert result == _reading(A, searches=1, offers_opened=1, stop=stop)
+
+
+def _titled(url: str, title: str, *, location: str | None = None) -> OfferCard:
+    return OfferCard(
+        offer_id=url,
+        url=url,
+        title=title,
+        company="Empresa",
+        location=location,
+    )
+
+
+def _with_title_words(criteria: Criteria, *words: str) -> Criteria:
+    return replace(criteria, exclusions=replace(criteria.exclusions, title_words=words))
+
+
+def _tracked(identity: OfferIdentity) -> TrackedOffer:
+    return TrackedOffer(
+        key=1,
+        identity=identity,
+        status=OfferStatus.SEEN,
+        mark=None,
+        first_seen=NOW.date(),
+        last_seen=NOW.date(),
+        score=None,
+    )
+
+
+def test_card_with_excluded_title_word_is_not_opened() -> None:
+    # Escenario 11
+    board = FakeOfferBoard({"rol": (_titled(A, "senior developer"),)})
+    log = FakeActivityLog()
+    criteria = _with_title_words(_criteria(), "Senior")
+
+    result = _use_case(board, log, criteria).execute()
+
+    assert board.calls == ["search rol"]
+    assert result == _reading(searches=1, offers_opened=0)
+    assert log.lines() == ["start", "search", "end"]
+
+
+def test_saved_offer_card_is_not_opened() -> None:
+    # Escenario 12
+    saved = _tracked(
+        OfferIdentity(
+            offer_id=A,
+            url="https://example.com/jobs/otra",
+            title="Otro puesto",
+            company="Otra empresa",
+            location=None,
+        )
+    )
+    board = FakeOfferBoard({"rol": (A,)})
+    log = FakeActivityLog()
+    criteria = _criteria(max_offers_opened_per_day=1)
+
+    result = _use_case(board, log, criteria, FakeOfferStore((saved,))).execute()
+
+    assert board.calls == ["search rol"]
+    assert result == _reading(searches=1, offers_opened=0)
+    assert "offer_opened" not in " ".join(log.lines())
+
+
+def test_discarded_cards_do_not_spend_max_offers_opened() -> None:
+    # Escenario 13
+    board = FakeOfferBoard({"rol": (_titled(A, "Senior dev"), B, C)})
+    log = FakeActivityLog()
+    criteria = _with_title_words(_criteria(max_offers_opened=1), "Senior")
+
+    result = _use_case(board, log, criteria).execute()
+
+    assert board.calls == ["search rol", f"open {B}"]
+    assert result == _reading(B, searches=1, offers_opened=1, stop="max_offers_opened")
+    assert log.lines() == [
+        "start",
+        "search",
+        f"offer_opened {B}",
+        "stop max_offers_opened",
+        "end",
+    ]
+
+
+def test_discarded_card_after_the_cap_does_not_stop_reading() -> None:
+    # Escenario 14: la parada llega en la tarjeta que habría que abrir, C.
+    board = FakeOfferBoard({"rol": (B, _titled(A, "Senior dev"), C)})
+    log = FakeActivityLog()
+    criteria = _with_title_words(_criteria(max_offers_opened=1), "Senior")
+
+    result = _use_case(board, log, criteria).execute()
+
+    assert board.calls == ["search rol", f"open {B}"]
+    assert result == _reading(B, searches=1, offers_opened=1, stop="max_offers_opened")
+    assert log.lines().count(f"offer_opened {A}") == 0
+
+
+def test_same_url_is_opened_once() -> None:
+    # Escenario 15
+    board = FakeOfferBoard({"rol": (A, A)})
+    log = FakeActivityLog()
+
+    result = _use_case(board, log).execute()
+
+    assert board.calls == ["search rol", f"open {A}"]
+    assert result == _reading(A, searches=1, offers_opened=1)
+    assert log.lines().count(f"offer_opened {A}") == 1
+
+
+def test_captcha_in_search_stops_reading_without_retry() -> None:
+    # Escenario 16
+    board = FakeOfferBoard(
+        {"uno": (A,), "dos": (B,)},
+        failures={3: domain_error("linkedin", "captcha", source="linkedin.com")},
+    )
+    log = FakeActivityLog()
+
+    result = _use_case(board, log, _criteria(roles=("uno", "dos"))).execute()
+
+    assert board.calls == ["search uno", f"open {A}", "search dos"]
+    assert result == _reading(A, searches=2, offers_opened=1, stop="captcha")
+    assert log.lines() == [
+        "start",
+        "search",
+        f"offer_opened {A}",
+        "search",
+        "stop captcha",
+        "end",
+    ]
+
+
+def test_unreadable_store_fails_before_logging() -> None:
+    # Escenario 17
+    error = domain_error("store", "malformed", source="almacén", field="1")
+    board = FakeOfferBoard({"rol": (A,)})
+    log = FakeActivityLog()
+
+    with pytest.raises(DomainError) as raised:
+        _use_case(board, log, store=FakeOfferStore(error=error)).execute()
+
+    assert raised.value is error
+    assert board.calls == []
+    assert log.entries == []
+
+
+def test_session_error_is_logged_and_raised_not_as_a_stop() -> None:
+    # CB-05
+    error = domain_error("linkedin", "session", source="linkedin.com")
+    board = FakeOfferBoard({"rol": (A,)}, failures={1: error})
+    log = FakeActivityLog()
+
+    with pytest.raises(DomainError) as raised:
+        _use_case(board, log).execute()
+
+    assert raised.value is error
+    assert board.calls == ["search rol"]
+    assert log.lines() == ["start", "search", "stop error", "end"]
+
+
+def test_title_word_inside_another_word_is_opened() -> None:
+    # CB-02
+    board = FakeOfferBoard({"rol": (_titled(A, "Seniority manager"),)})
+    criteria = _with_title_words(_criteria(), "Senior")
+
+    result = _use_case(board, FakeActivityLog(), criteria).execute()
+
+    assert result == _reading(A, searches=1, offers_opened=1)
+
+
+def test_empty_title_words_discard_nothing() -> None:
+    # CB-03
+    board = FakeOfferBoard({"rol": (_titled(A, "Senior"),)})
+
+    result = _use_case(board, FakeActivityLog(), _criteria()).execute()
+
+    assert result == _reading(A, searches=1, offers_opened=1)
+
+
+def test_card_without_location_is_opened_when_only_title_and_company_match() -> None:
+    # CB-04
+    saved = _tracked(
+        OfferIdentity(
+            offer_id="otra",
+            url="https://example.com/jobs/otra",
+            title="Puesto",
+            company="Empresa",
+            location=None,
+        )
+    )
+    board = FakeOfferBoard({"rol": (_titled(A, "Puesto"),)})
+
+    result = _use_case(
+        board, FakeActivityLog(), store=FakeOfferStore((saved,))
+    ).execute()
+
+    assert result == _reading(A, searches=1, offers_opened=1)

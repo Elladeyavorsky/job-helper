@@ -16,12 +16,17 @@ from job_helper.domain import (
     ActivityEntry,
     ActivityEvent,
     Offer,
+    OfferCard,
     SearchQuery,
     StopReason,
     domain_error,
     opened_offers_on,
 )
-from job_helper.infrastructure.storage import TextActivityLog, YamlCriteriaSource
+from job_helper.infrastructure.storage import (
+    SqliteOfferStore,
+    TextActivityLog,
+    YamlCriteriaSource,
+)
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 CRITERIA_EXAMPLE = REPOSITORY_ROOT / "criteria.example.yaml"
@@ -67,9 +72,12 @@ class FakeBoard(OfferBoard):
         self.calls = 0
         self._urls = urls
 
-    def search(self, query: SearchQuery) -> tuple[str, ...]:
+    def search(self, query: SearchQuery) -> tuple[OfferCard, ...]:
         self.calls += 1
-        return self._urls
+        return tuple(
+            OfferCard(offer_id=url, url=url, title="Puesto", company="Empresa")
+            for url in self._urls
+        )
 
     def open_offer(self, url: str) -> Offer:
         self.calls += 1
@@ -86,6 +94,7 @@ def _read(path: Path, board: OfferBoard) -> LinkedInReading:
     return ReadLinkedInOffers(
         criteria=YamlCriteriaSource(CRITERIA_EXAMPLE),
         board=board,
+        offers=SqliteOfferStore(path.parent / "offers.sqlite3"),
         activity_log=TextActivityLog(path),
         now=lambda: NOW,
     ).execute()
