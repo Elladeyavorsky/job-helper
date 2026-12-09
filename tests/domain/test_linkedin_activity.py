@@ -48,6 +48,7 @@ def test_event_and_reason_keys_are_stable() -> None:
         "start",
         "search",
         "offer_opened",
+        "offer_skipped",
         "stop",
         "end",
     ]
@@ -80,6 +81,24 @@ def test_offer_opened_carries_only_a_url() -> None:
         url=URL,
         reason=StopReason.ERROR,
     )
+
+
+def test_offer_skipped_carries_only_a_url() -> None:
+    # Escenario 10
+    assert ActivityEntry(at=NOW, event=ActivityEvent.OFFER_SKIPPED, url=URL).url == URL
+    _assert_invalid("url", event=ActivityEvent.OFFER_SKIPPED)
+    _assert_invalid(
+        "reason",
+        event=ActivityEvent.OFFER_SKIPPED,
+        url=URL,
+        reason=StopReason.ERROR,
+    )
+
+
+@pytest.mark.parametrize("url", ["", f"{URL} otra", f"{URL}\n"])
+def test_offer_skipped_url_must_fit_in_one_log_line(url: str) -> None:
+    # Escenario 10
+    _assert_invalid("url", event=ActivityEvent.OFFER_SKIPPED, url=url)
 
 
 def test_stop_carries_only_a_reason() -> None:
@@ -222,3 +241,15 @@ def test_daily_limit_wins_when_both_stop_the_same_attempt() -> None:
 
     assert budget.stop_before_search() is StopReason.MAX_OFFERS_OPENED_PER_DAY
     assert budget.stop_before_opening() is StopReason.MAX_OFFERS_OPENED_PER_DAY
+
+
+def test_skipped_offers_do_not_count_as_opened() -> None:
+    # Escenario 11 y RF-07
+    entries = (
+        _opened(NOW),
+        ActivityEntry(at=NOW, event=ActivityEvent.OFFER_SKIPPED, url=URL),
+        ActivityEntry(at=NOW, event=ActivityEvent.OFFER_SKIPPED, url=URL),
+    )
+
+    assert opened_offers_on(entries, TODAY) == 1
+    assert opened_offers_on(entries[1:], TODAY) == 0

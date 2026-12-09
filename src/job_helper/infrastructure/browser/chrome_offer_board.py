@@ -1,5 +1,6 @@
 """Portal de ofertas de LinkedIn leído con Google Chrome y un perfil persistente."""
 
+import re
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
@@ -94,11 +95,12 @@ def _offer_id(url: str) -> str:
 
 
 def _modality(text: str) -> Modality | None:
-    lowered = text.lower()
-    for word, modality in MODALITY_WORDS.items():
-        if word in lowered:
-            return modality
-    return None
+    found = {
+        modality
+        for word, modality in MODALITY_WORDS.items()
+        if re.search(rf"\b{re.escape(word)}\b", text, re.IGNORECASE)
+    }
+    return found.pop() if len(found) == 1 else None
 
 
 def _without_repeated_offers(cards: Iterable[OfferCard]) -> tuple[OfferCard, ...]:

@@ -176,6 +176,18 @@ def test_round_trip(tmp_path: Path) -> None:
     assert TextActivityLog(path).load_entries() == _every_event(SECOND)
 
 
+def test_offer_skipped_round_trips(tmp_path: Path) -> None:
+    # Escenario 10 y CB-05
+    path = _path(tmp_path)
+    log = TextActivityLog(path)
+    log.append_entry(_entry(ActivityEvent.OFFER_SKIPPED, url=URL))
+
+    assert path.read_text(encoding="utf-8") == f"{STAMP} offer_skipped {URL}\n"
+    assert TextActivityLog(path).load_entries() == (
+        _entry(ActivityEvent.OFFER_SKIPPED, at=SECOND, url=URL),
+    )
+
+
 @pytest.mark.parametrize("reason", list(StopReason))
 def test_round_trip_of_every_stop_reason(tmp_path: Path, reason: StopReason) -> None:
     log = TextActivityLog(_path(tmp_path))
@@ -241,6 +253,8 @@ def test_empty_log_and_other_dates_count_zero_today(tmp_path: Path) -> None:
         f"{STAMP} end {SECRET}",
         f"{STAMP} offer_opened",
         f"{STAMP} offer_opened {URL} {SECRET}",
+        f"{STAMP} offer_skipped",
+        f"{STAMP} offer_skipped {URL} {SECRET}",
         f"{STAMP} stop",
         f"{STAMP} stop {SECRET}",
         f"{STAMP} stop captcha {SECRET}",

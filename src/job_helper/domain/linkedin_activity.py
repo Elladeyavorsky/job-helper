@@ -16,6 +16,7 @@ class ActivityEvent(StrEnum):
     START = "start"
     SEARCH = "search"
     OFFER_OPENED = "offer_opened"
+    OFFER_SKIPPED = "offer_skipped"
     STOP = "stop"
     END = "end"
 
@@ -32,9 +33,12 @@ class StopReason(StrEnum):
     ERROR = "error"
 
 
+_EVENTS_WITH_URL = (ActivityEvent.OFFER_OPENED, ActivityEvent.OFFER_SKIPPED)
+
+
 @dataclass(frozen=True, kw_only=True)
 class ActivityEntry:
-    """Un evento del registro; solo `offer_opened` lleva URL y solo `stop`, motivo."""
+    """Un evento del registro; solo `offer_opened` y `offer_skipped` llevan URL y solo `stop`, motivo."""
 
     at: datetime
     event: ActivityEvent
@@ -42,7 +46,7 @@ class ActivityEntry:
     reason: StopReason | None = None
 
     def __post_init__(self) -> None:
-        if (self.url is not None) != (self.event is ActivityEvent.OFFER_OPENED):
+        if (self.url is not None) != (self.event in _EVENTS_WITH_URL):
             fail("activity", "invalid", field="url")
         # Vacía o con espacios o saltos de línea no cabe en una línea del registro.
         if self.url is not None and self.url.split() != [self.url]:
