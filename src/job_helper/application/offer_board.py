@@ -2,7 +2,7 @@
 
 from typing import Protocol
 
-from job_helper.domain import Offer, SearchQuery
+from job_helper.domain import Offer, OfferCard, SearchQuery
 
 
 class OfferBoard(Protocol):
@@ -13,8 +13,8 @@ class OfferBoard(Protocol):
     `linkedin.captcha` o `linkedin.verification`.
     """
 
-    def search(self, query: SearchQuery) -> tuple[str, ...]:
-        """Las URL de los resultados de la búsqueda, en su orden."""
+    def search(self, query: SearchQuery) -> tuple[OfferCard, ...]:
+        """Las tarjetas de la primera página de resultados, en su orden."""
         ...
 
     def open_offer(self, url: str) -> Offer:

@@ -23,6 +23,7 @@ from job_helper.domain.linkedin_activity import (
 )
 from job_helper.domain.modality import Modality
 from job_helper.domain.offer import Offer, OfferIdentity, same_identity
+from job_helper.domain.offer_card import DiscardReason, OfferCard, discard_reason
 from job_helper.domain.offer_scoring import (
     BEST_OFFERS_LIMIT,
     AspectScore,
@@ -62,6 +63,7 @@ __all__ = [
     "ActivityEvent",
     "AspectScore",
     "Criteria",
+    "DiscardReason",
     "DomainError",
     "Exclusions",
     "Kind",
@@ -71,6 +73,7 @@ __all__ = [
     "Modality",
     "ModelGuidance",
     "Offer",
+    "OfferCard",
     "OfferIdentity",
     "OfferMark",
     "OfferRanking",
@@ -95,6 +98,7 @@ __all__ = [
     "StoredScore",
     "TrackedOffer",
     "best_offers",
+    "discard_reason",
     "domain_error",
     "fail",
     "find_by_offer_id",

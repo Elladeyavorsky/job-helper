@@ -7,14 +7,17 @@ from datetime import datetime
 from job_helper.application.activity_log import ActivityLog
 from job_helper.application.criteria_source import CriteriaSource
 from job_helper.application.offer_board import OfferBoard
+from job_helper.application.offer_store import OfferStore
 from job_helper.domain import (
     ActivityEntry,
     ActivityEvent,
+    Criteria,
     DomainError,
     Offer,
     ReadingBudget,
-    SearchQuery,
     StopReason,
+    TrackedOffer,
+    discard_reason,
     opened_offers_on,
 )
 
@@ -51,24 +54,28 @@ class ReadLinkedInOffers:
         *,
         criteria: CriteriaSource,
         board: OfferBoard,
+        offers: OfferStore,
         activity_log: ActivityLog,
         now: Callable[[], datetime],
     ) -> None:
         self._criteria = criteria
         self._board = board
+        self._offers = offers
         self._activity_log = activity_log
         self._now = now
 
     def execute(self) -> LinkedInReading:
         criteria = self._criteria.load_criteria()
-        # Antes de anotar `start`: un registro ilegible se queda como está.
+        # Antes de anotar `start`: un registro o un almacén ilegibles se quedan
+        # como están.
         opened_before = opened_offers_on(
             self._activity_log.load_entries(), self._now().date()
         )
+        tracked = self._offers.load_tracked_offers()
         budget = ReadingBudget.from_limits(criteria.limits, opened_before=opened_before)
         self._record(ActivityEvent.START)
         try:
-            reading = self._read(criteria.search_queries(), budget)
+            reading = self._read(criteria, tracked, budget)
         except KeyboardInterrupt:
             self._record_end(StopReason.INTERRUPTED)
             raise
@@ -79,20 +86,27 @@ class ReadLinkedInOffers:
         return reading
 
     def _read(
-        self, queries: Sequence[SearchQuery], budget: ReadingBudget
+        self,
+        criteria: Criteria,
+        tracked: Sequence[TrackedOffer],
+        budget: ReadingBudget,
     ) -> LinkedInReading:
         offers: list[Offer] = []
         opened_urls: set[str] = set()
         stop: StopReason | None = None
         try:
-            for query in queries:
+            for query in criteria.search_queries():
                 stop = budget.stop_before_search()
                 if stop:
                     break
                 self._record(ActivityEvent.SEARCH)
                 budget = budget.with_search()
-                for url in self._board.search(query):
+                for card in self._board.search(query):
+                    url = card.url
                     if url in opened_urls:
+                        continue
+                    # Una descartada no gasta tope ni deja anotación.
+                    if discard_reason(card, criteria.exclusions, tracked):
                         continue
                     stop = budget.stop_before_opening()
                     if stop:
