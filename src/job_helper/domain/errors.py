@@ -27,6 +27,8 @@ _REASONS = {
     "unreachable": (Kind.UNAVAILABLE, "el servidor de modelos no responde"),
     "not_installed": (Kind.NOT_FOUND, "el modelo no está instalado"),
     "unknown": (Kind.NOT_FOUND, "no hay ninguna oferta guardada con ese identificador"),
+    "captcha": (Kind.UNAVAILABLE, "LinkedIn pide un captcha"),
+    "verification": (Kind.UNAVAILABLE, "LinkedIn pide una verificación"),
 }
 
 # Los códigos que existen: cada etiqueta con sus razones.
@@ -54,6 +56,8 @@ _CATALOG = {
     "model": ("unreachable", "not_installed", "invalid"),
     "store": ("malformed",),
     "mark": ("unknown", "invalid"),
+    "activity": ("malformed", "invalid"),
+    "linkedin": ("captcha", "verification"),
 }
 
 

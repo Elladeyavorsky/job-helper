@@ -56,7 +56,12 @@ def _criteria(*, missing_data_does_not_penalize: bool = True) -> Criteria:
             ),
         ),
         # El umbral y los pesos usan números que no aparecen en ningún otro dato.
-        limits=Limits(max_searches=1, max_offers_opened=1, fit_threshold=73),
+        limits=Limits(
+            max_searches=1,
+            max_offers_opened=1,
+            max_offers_opened_per_day=1,
+            fit_threshold=73,
+        ),
         preferences=Preferences(
             levels=("pref-nivel",),
             modalities=(Modality.REMOTE,),

@@ -24,11 +24,22 @@ class Search:
 
 
 @dataclass(frozen=True, kw_only=True)
+class SearchQuery:
+    """Una pareja de rol y lugar de una búsqueda."""
+
+    role: str
+    location: str
+    modality: Modality
+    posted_within: str
+
+
+@dataclass(frozen=True, kw_only=True)
 class Limits:
-    """Topes de cada ejecución."""
+    """Topes de cada ejecución y tope diario de ofertas abiertas."""
 
     max_searches: int
     max_offers_opened: int
+    max_offers_opened_per_day: int
     fit_threshold: int
 
     def __post_init__(self) -> None:
@@ -36,6 +47,8 @@ class Limits:
             fail("criteria", "invalid", field="max_searches")
         if self.max_offers_opened < 1:
             fail("criteria", "invalid", field="max_offers_opened")
+        if self.max_offers_opened_per_day < 1:
+            fail("criteria", "invalid", field="max_offers_opened_per_day")
         if not 0 <= self.fit_threshold <= 100:
             fail("criteria", "invalid", field="fit_threshold")
 
@@ -160,4 +173,18 @@ class Criteria:
         """Cada pareja de rol y lugar de una búsqueda cuenta como una."""
         return sum(
             len(search.roles) * len(search.locations) for search in self.searches
+        )
+
+    def search_queries(self) -> tuple[SearchQuery, ...]:
+        """Las búsquedas en orden: cada rol de una búsqueda en cada uno de sus lugares."""
+        return tuple(
+            SearchQuery(
+                role=role,
+                location=location,
+                modality=search.modality,
+                posted_within=search.posted_within,
+            )
+            for search in self.searches
+            for role in search.roles
+            for location in search.locations
         )

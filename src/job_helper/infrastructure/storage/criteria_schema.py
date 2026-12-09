@@ -37,6 +37,7 @@ class SearchSchema(_Section):
 class LimitsSchema(_Section):
     max_searches: int
     max_offers_opened: int
+    max_offers_opened_per_day: int
     fit_threshold: int
 
 
