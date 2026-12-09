@@ -3,11 +3,12 @@
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
 from job_helper.application import OfferBoard
-from job_helper.domain import Offer, OfferCard, SearchQuery, fail
+from job_helper.domain import Modality, Offer, OfferCard, SearchQuery, fail
 from job_helper.infrastructure.browser.chrome_profile import (
     is_login_page,
     open_chrome_context,
@@ -18,8 +19,18 @@ from job_helper.infrastructure.browser.linkedin_selectors import (
     CARD_ID_ATTRIBUTES,
     CARD_SELECTOR,
     COMPANY_SELECTOR,
+    DETAIL_COMPANY_SELECTOR,
+    DETAIL_CONTRACT_TYPE_SELECTOR,
+    DETAIL_DESCRIPTION_SELECTOR,
+    DETAIL_LOCATION_SELECTOR,
+    DETAIL_MODALITY_SELECTOR,
+    DETAIL_SECTOR_SELECTOR,
+    DETAIL_SENIORITY_SELECTOR,
+    DETAIL_TITLE_SELECTOR,
     LINKEDIN_HOST,
     LOCATION_SELECTOR,
+    MODALITY_WORDS,
+    OFFER_PATH_PATTERN,
     OFFER_URL_TEMPLATE,
     TITLE_SELECTOR,
     VERIFICATION_PATH_PARTS,
@@ -47,7 +58,47 @@ class ChromeOfferBoard(OfferBoard):
             return _without_repeated_offers(card for card in cards if card is not None)
 
     def open_offer(self, url: str) -> Offer:
-        raise NotImplementedError("open_offer queda pendiente hasta el paso 9.")
+        offer_id = _offer_id(url)
+        with open_chrome_context(self._profile_path, self._playwright_factory) as ctx:
+            page = ctx.new_page()
+            page.goto(url)
+            _check_page(page)
+            title = _text(page, DETAIL_TITLE_SELECTOR)
+            if not title:
+                fail("offer", "invalid", field="title")
+            company = _text(page, DETAIL_COMPANY_SELECTOR)
+            if not company:
+                fail("offer", "invalid", field="company")
+            description = _text(page, DETAIL_DESCRIPTION_SELECTOR)
+            if not description:
+                fail("offer", "invalid", field="description")
+            return Offer(
+                offer_id=offer_id,
+                url=url,
+                title=title,
+                company=company,
+                description=description,
+                location=_text(page, DETAIL_LOCATION_SELECTOR) or None,
+                modality=_modality(_text(page, DETAIL_MODALITY_SELECTOR)),
+                seniority=_text(page, DETAIL_SENIORITY_SELECTOR) or None,
+                contract_type=_text(page, DETAIL_CONTRACT_TYPE_SELECTOR) or None,
+                sector=_text(page, DETAIL_SECTOR_SELECTOR) or None,
+            )
+
+
+def _offer_id(url: str) -> str:
+    match = OFFER_PATH_PATTERN.search(urlsplit(url).path)
+    if match is None:
+        fail("offer", "invalid", field="offer_id")
+    return match.group(1)
+
+
+def _modality(text: str) -> Modality | None:
+    lowered = text.lower()
+    for word, modality in MODALITY_WORDS.items():
+        if word in lowered:
+            return modality
+    return None
 
 
 def _without_repeated_offers(cards: Iterable[OfferCard]) -> tuple[OfferCard, ...]:

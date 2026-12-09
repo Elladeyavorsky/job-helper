@@ -3,6 +3,10 @@
 Es el único módulo del adaptador con valores que dependen de la página de LinkedIn.
 """
 
+import re
+
+from job_helper.domain import Modality
+
 LINKEDIN_HOST = "linkedin.com"
 
 # Rutas a las que LinkedIn redirige cuando no hay sesión.
@@ -26,3 +30,45 @@ COMPANY_SELECTOR = (
 LOCATION_SELECTOR = (
     ".artdeco-entity-lockup__caption, .job-card-container__metadata-wrapper"
 )
+
+# Ruta de una oferta: el número final, con o sin texto antes (`titulo-4001`).
+OFFER_PATH_PATTERN = re.compile(r"/jobs/view/(?:[^/]*-)?(\d+)/?$")
+
+DETAIL_TITLE_SELECTOR = (
+    "h1.top-card-layout__title, h1.t-24, .job-details-jobs-unified-top-card__job-title"
+)
+DETAIL_COMPANY_SELECTOR = (
+    ".job-details-jobs-unified-top-card__company-name, "
+    ".topcard__org-name-link, .top-card-layout__card a.topcard__org-name-link"
+)
+DETAIL_LOCATION_SELECTOR = (
+    ".job-details-jobs-unified-top-card__bullet, .topcard__flavor--bullet"
+)
+DETAIL_MODALITY_SELECTOR = (
+    ".job-details-fit-level-preferences button, "
+    ".job-details-jobs-unified-top-card__workplace-type"
+)
+DETAIL_SENIORITY_SELECTOR = (
+    ".description__job-criteria-item:nth-child(1) .description__job-criteria-text"
+)
+DETAIL_CONTRACT_TYPE_SELECTOR = (
+    ".description__job-criteria-item:nth-child(2) .description__job-criteria-text"
+)
+DETAIL_SECTOR_SELECTOR = (
+    ".description__job-criteria-item:nth-child(4) .description__job-criteria-text"
+)
+DETAIL_DESCRIPTION_SELECTOR = (
+    "#job-details, .jobs-description__content, .show-more-less-html__markup"
+)
+
+# Palabras de la modalidad publicada (en minúsculas) y su valor.
+MODALITY_WORDS = {
+    "remoto": Modality.REMOTE,
+    "remote": Modality.REMOTE,
+    "híbrido": Modality.HYBRID,
+    "hibrido": Modality.HYBRID,
+    "hybrid": Modality.HYBRID,
+    "presencial": Modality.ONSITE,
+    "on-site": Modality.ONSITE,
+    "onsite": Modality.ONSITE,
+}
