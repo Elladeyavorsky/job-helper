@@ -38,6 +38,7 @@ CODES = [
     ("activity", "invalid", Kind.VALIDATION),
     ("linkedin", "captcha", Kind.UNAVAILABLE),
     ("linkedin", "verification", Kind.UNAVAILABLE),
+    ("linkedin", "session", Kind.UNAVAILABLE),
 ]
 
 
@@ -106,6 +107,7 @@ def test_code_outside_the_catalog_is_rejected(label: str, reason: str) -> None:
         ("activity", "invalid"),
         ("linkedin", "captcha"),
         ("linkedin", "verification"),
+        ("linkedin", "session"),
     ],
 )
 def test_activity_error_message_does_not_copy_the_cause(

@@ -29,6 +29,7 @@ _REASONS = {
     "unknown": (Kind.NOT_FOUND, "no hay ninguna oferta guardada con ese identificador"),
     "captcha": (Kind.UNAVAILABLE, "LinkedIn pide un captcha"),
     "verification": (Kind.UNAVAILABLE, "LinkedIn pide una verificación"),
+    "session": (Kind.UNAVAILABLE, "LinkedIn no tiene la sesión iniciada"),
 }
 
 # Los códigos que existen: cada etiqueta con sus razones.
@@ -57,7 +58,7 @@ _CATALOG = {
     "store": ("malformed",),
     "mark": ("unknown", "invalid"),
     "activity": ("malformed", "invalid"),
-    "linkedin": ("captcha", "verification"),
+    "linkedin": ("captcha", "verification", "session"),
 }
 
 

@@ -26,6 +26,8 @@ import pytest
         "job_helper.application.activity_log",
         "job_helper.application.offer_board",
         "job_helper.application.read_linkedin_offers",
+        "job_helper.application.linkedin_session",
+        "job_helper.application.log_in_to_linkedin",
         "job_helper.domain",
         "job_helper.domain.errors",
         "job_helper.domain.modality",
@@ -39,6 +41,7 @@ import pytest
         "job_helper.domain.linkedin_activity",
         "job_helper.infrastructure",
         "job_helper.infrastructure.browser",
+        "job_helper.infrastructure.browser.chrome_linkedin_session",
         "job_helper.infrastructure.ai",
         "job_helper.infrastructure.ai.ollama_offer_scorer",
         "job_helper.infrastructure.ai.scoring_prompt",
@@ -54,6 +57,7 @@ import pytest
         "job_helper.infrastructure.storage.sqlite_offer_store",
         "job_helper.infrastructure.storage.text_activity_log",
         "job_helper.composition",
+        "job_helper.login",
     ],
 )
 def test_module_imports(module_name: str) -> None:

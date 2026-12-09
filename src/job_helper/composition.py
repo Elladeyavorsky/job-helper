@@ -8,6 +8,7 @@ from pathlib import Path
 
 from job_helper.application import (
     CheckProfileAndCriteria,
+    LogInToLinkedIn,
     MarkOffer,
     ScoreOffers,
     SelectAndScoreOffers,
@@ -15,6 +16,7 @@ from job_helper.application import (
     UnmarkOffer,
 )
 from job_helper.infrastructure.ai import OllamaOfferScorer
+from job_helper.infrastructure.browser import ChromeLinkedInSession
 from job_helper.infrastructure.storage import (
     MarkdownProfileSource,
     SqliteOfferStore,
@@ -29,6 +31,7 @@ OFFERS_PATH = REPOSITORY_ROOT / "offers.yaml"
 ENV_PATH = REPOSITORY_ROOT / ".env"
 DATABASE_PATH = REPOSITORY_ROOT / "data" / "offers.sqlite3"
 ACTIVITY_LOG_PATH = REPOSITORY_ROOT / "data" / "linkedin_activity.log"
+CHROME_PROFILE_PATH = REPOSITORY_ROOT / "data" / "chrome-profile"
 DEFAULT_OLLAMA_MODEL = "llama3.2"
 DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
 
@@ -120,3 +123,10 @@ def build_mark_offer(*, database_path: Path = DATABASE_PATH) -> MarkOffer:
 def build_unmark_offer(*, database_path: Path = DATABASE_PATH) -> UnmarkOffer:
     """Crea el caso de uso que quita la marca a una oferta guardada."""
     return UnmarkOffer(store=SqliteOfferStore(database_path))
+
+
+def build_log_in_to_linkedin(
+    *, profile_path: Path = CHROME_PROFILE_PATH
+) -> LogInToLinkedIn:
+    """Crea el caso de uso que abre Chrome para iniciar sesión en LinkedIn."""
+    return LogInToLinkedIn(session=ChromeLinkedInSession(profile_path))
