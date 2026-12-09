@@ -1,6 +1,6 @@
 """Portal de ofertas de LinkedIn leído con Google Chrome y un perfil persistente."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -44,10 +44,20 @@ class ChromeOfferBoard(OfferBoard):
             page.goto(search_url(query))
             _check_page(page)
             cards = (_read_card(card) for card in page.locator(CARD_SELECTOR).all())
-            return tuple(card for card in cards if card is not None)
+            return _without_repeated_offers(card for card in cards if card is not None)
 
     def open_offer(self, url: str) -> Offer:
         raise NotImplementedError("open_offer queda pendiente hasta el paso 9.")
+
+
+def _without_repeated_offers(cards: Iterable[OfferCard]) -> tuple[OfferCard, ...]:
+    seen: set[str] = set()
+    unique: list[OfferCard] = []
+    for card in cards:
+        if card.offer_id not in seen:
+            seen.add(card.offer_id)
+            unique.append(card)
+    return tuple(unique)
 
 
 def _check_page(page: Any) -> None:

@@ -24,7 +24,7 @@ Existe:
 Previsto:
 
 - Una lista diaria con las 5 ofertas de LinkedIn que mejor encajan con el perfil de la persona.
-- La lectura de ofertas con Playwright sobre Chrome (la sesión de LinkedIn ya existe; falta el adaptador que busca y abre ofertas).
+- La lectura de ofertas con Playwright sobre Chrome (la sesión de LinkedIn y el adaptador que busca ya existen; faltan la apertura de cada oferta, `open_offer`, y la función de la raíz de composición que crea la lectura de LinkedIn).
 
 ## Requisitos
 
@@ -187,7 +187,7 @@ Si la respuesta del modelo para una oferta no es válida, se pide otra vez, una 
 | `model.not_installed` | `NOT_FOUND` | El modelo no está instalado en Ollama. | `source`: el modelo. |
 | `model.invalid` | `VALIDATION` | `OLLAMA_BASE_URL` no tiene una forma válida. | `field`: `OLLAMA_BASE_URL`. La dirección no aparece. |
 
-`UNAVAILABLE` es el `kind` de los fallos de un servicio que no responde. Los mensajes de error no copian el texto del perfil, de las ofertas ni de la respuesta del modelo, y el error que traduce un fallo conserva su causa, salvo `model.invalid`: esa causa podría copiar la dirección, con su usuario y su contraseña.
+`UNAVAILABLE` es el `kind` de los fallos de un servicio que no responde y de los avisos de LinkedIn (sesión sin iniciar, captcha o verificación). Los mensajes de error no copian el texto del perfil, de las ofertas ni de la respuesta del modelo, y el error que traduce un fallo conserva su causa, salvo `model.invalid`: esa causa podría copiar la dirección, con su usuario y su contraseña.
 
 #### Configurar Ollama
 
@@ -341,7 +341,7 @@ El acuerdo de usuario de LinkedIn prohíbe automatizar su web, y la cuenta que l
 - Sin técnicas para ocultar la automatización: sin scroll, paginación ni pausas artificiales.
 - Sin visitar perfiles de personas: el adaptador solo lee la lista de resultados.
 
-El caso de uso `ReadLinkedInOffers` lee las ofertas a través del puerto `OfferBoard`, que busca y abre ofertas, y anota cada paso en el registro de actividad. `ChromeOfferBoard` implementa `search`: busca con los filtros de la búsqueda planificada y devuelve las tarjetas de la primera página (identificador, título, empresa y lugar), tras comprobar sesión, verificación y captcha. `open_offer` sigue pendiente, así que la raíz de composición no crea el caso de uso todavía y los tests lo prueban con un portal simulado.
+El caso de uso `ReadLinkedInOffers` lee las ofertas a través del puerto `OfferBoard`, que busca y abre ofertas, y anota cada paso en el registro de actividad. `ChromeOfferBoard` implementa `search`: busca con los filtros de la búsqueda planificada y devuelve las tarjetas de la primera página (identificador, título, empresa y lugar), con una sola por `offer_id`: la primera en el orden de la página. Antes comprueba la sesión, la verificación y el captcha. `open_offer` sigue pendiente, así que la raíz de composición no crea el caso de uso todavía y los tests lo prueban con un portal simulado.
 
 ### Topes de la lectura
 
@@ -373,7 +373,7 @@ Cada evento ocupa una línea, en el orden en que ocurren, y se escribe cuando oc
 
 | Evento | Cuándo |
 | --- | --- |
-| `start` | Al empezar, después de cargar los criterios y de leer el registro. |
+| `start` | Al empezar, después de cargar los criterios, leer el registro y cargar las ofertas guardadas. |
 | `search` | Antes de cada búsqueda. |
 | `offer_opened` | Antes de abrir cada oferta. |
 | `stop` | Si la lectura para, con su motivo. |
@@ -392,7 +392,7 @@ Cada línea tiene la forma `AAAA-MM-DD HH:MM:SS evento`, con la fecha y la hora 
 
 El registro no copia el perfil, los criterios, los datos de las ofertas salvo su URL, ni las respuestas del modelo. Una URL vacía o con espacios o saltos de línea no cabe en una línea: el evento falla con `activity.invalid`, y la lectura anota la parada con el motivo `error` y sube.
 
-El recuento diario sale del registro: al empezar, la lectura cuenta las líneas `offer_opened` con la fecha de hoy; las de otros días no cuentan. Borrar el registro, o sus líneas de hoy, reinicia ese recuento. Un error de carga de `criteria.yaml` sube antes de leer el registro, y `activity.malformed` sube antes de anotar `start`: en los dos casos el registro no cambia. Una última línea sin salto de línea final se lee igual, y la escritura siguiente añade antes el salto que falta. Otro fallo del sistema de ficheros al leer o escribir el registro, como la falta de permiso o una carpeta en su ruta, sube sin traducir.
+El recuento diario sale del registro: al empezar, la lectura cuenta las líneas `offer_opened` con la fecha de hoy; las de otros días no cuentan. Borrar el registro, o sus líneas de hoy, reinicia ese recuento. Un error de carga de `criteria.yaml` sube antes de leer el registro, y `activity.malformed` y `store.malformed` suben antes de anotar `start`: en los tres casos el registro no cambia. Una última línea sin salto de línea final se lee igual, y la escritura siguiente añade antes el salto que falta. Otro fallo del sistema de ficheros al leer o escribir el registro, como la falta de permiso o una carpeta en su ruta, sube sin traducir.
 
 Los mensajes de los errores `activity.*` y `linkedin.*` no copian ninguna línea del registro, URL ni motivo. `activity.malformed` conserva su causa.
 
@@ -402,7 +402,7 @@ Los mensajes de los errores `activity.*` y `linkedin.*` no copian ninguna línea
 | `activity.invalid` | `VALIDATION` | Un evento que se va a anotar no tiene la forma esperada: una URL en un evento que no es `offer_opened`, o que falta, está vacía o tiene espacios o saltos de línea, o un motivo que falta en `stop` o sobra en otro evento. | `source`: `None`. `field`: `url` o `reason`. |
 | `linkedin.captcha` | `UNAVAILABLE` | El puerto encuentra un captcha. La lectura lo convierte en la parada `captcha` y no lo deja salir. | `ChromeOfferBoard` los lanza con `source` `linkedin.com` y `field` vacío (`None`). |
 | `linkedin.verification` | `UNAVAILABLE` | El puerto encuentra una verificación. La lectura lo convierte en la parada `verification` y no lo deja salir. | `ChromeOfferBoard` los lanza con `source` `linkedin.com` y `field` vacío (`None`). |
-| `linkedin.session` | `UNAVAILABLE` | `LinkedInSession.check` encuentra que LinkedIn no tiene la sesión iniciada. | `source`: `linkedin.com`. `field`: `None`. |
+| `linkedin.session` | `UNAVAILABLE` | `LinkedInSession.check` o `ChromeOfferBoard.search` encuentran que LinkedIn no tiene la sesión iniciada. La lectura lo anota como `error` y lo deja subir. | `source`: `linkedin.com`. `field`: `None`. |
 
 ## Arquitectura
 

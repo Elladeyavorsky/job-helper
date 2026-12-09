@@ -274,6 +274,52 @@ def test_search_without_cards_returns_empty(tmp_path: Path) -> None:
     assert board.search(QUERY) == ()
 
 
+def test_search_drops_repeated_offer_ids_keeping_page_order(tmp_path: Path) -> None:
+    # Escenario 1 y CB-01: el `div` interior repite el id de su `li` con otro texto.
+    page = FakePage(
+        cards=[
+            _card(job_id="4001", title="Ingeniero de datos", location="Madrid"),
+            _card(job_id="4002", title="Analista", company="Beta", location="Sevilla"),
+            _card(job_id="4001", title="Otro texto", location="Valencia"),
+            _card(
+                job_id="4003", title="Arquitecta", company="Gamma", location="Bilbao"
+            ),
+        ]
+    )
+    board, _, _ = _board(tmp_path, page)
+
+    cards = board.search(QUERY)
+
+    assert [card.offer_id for card in cards] == ["4001", "4002", "4003"]
+    assert cards[0].title == "Ingeniero de datos"
+    assert cards[0].location == "Madrid"
+
+
+def test_search_keeps_complete_card_after_incomplete_one_with_same_id(
+    tmp_path: Path,
+) -> None:
+    # Escenario 2 y RF-02: la tarjeta incompleta no marca el id como visto.
+    page = FakePage(
+        cards=[
+            _card(job_id="4001", company=None),
+            _card(job_id="4001", title="Ingeniero de datos", company="Acme"),
+        ]
+    )
+    board, _, _ = _board(tmp_path, page)
+
+    cards = board.search(QUERY)
+
+    assert cards == (
+        OfferCard(
+            offer_id="4001",
+            url="https://www.linkedin.com/jobs/view/4001/",
+            title="Ingeniero de datos",
+            company="Acme",
+            location="Madrid, España",
+        ),
+    )
+
+
 def test_search_navigates_once_and_does_not_scroll_or_paginate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
