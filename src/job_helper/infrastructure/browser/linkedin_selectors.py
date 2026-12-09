@@ -34,32 +34,27 @@ LOCATION_SELECTOR = (
 # Ruta de una oferta: el número final, con o sin texto antes (`titulo-4001`).
 OFFER_PATH_PATTERN = re.compile(r"/jobs/view/(?:[^/]*-)?(\d+)/?$")
 
-DETAIL_TITLE_SELECTOR = (
-    "h1.top-card-layout__title, h1.t-24, .job-details-jobs-unified-top-card__job-title"
+# Detalle de una oferta. LinkedIn ya no publica `h1` ni clases estables en esta
+# página (las clases son códigos que cambian), así que el título sale del `<title>`
+# de la página y el resto de atributos y del texto que ve la persona.
+DETAIL_TITLE_PATTERN = re.compile(
+    r"^(?:\(\d+\)\s*)?(?P<title>.+) \| [^|]+ \| LinkedIn$"
 )
-DETAIL_COMPANY_SELECTOR = (
-    ".job-details-jobs-unified-top-card__company-name, "
-    ".topcard__org-name-link, .top-card-layout__card a.topcard__org-name-link"
-)
-DETAIL_LOCATION_SELECTOR = (
-    ".job-details-jobs-unified-top-card__bullet, .topcard__flavor--bullet"
-)
+DETAIL_COMPANY_SELECTOR = "main a[href*='/company/']"
+DETAIL_DESCRIPTION_SELECTOR = "[data-testid='expandable-text-box']"
+# Línea con el lugar, la fecha y los solicitantes, separados por «·»; el lugar va primero.
+DETAIL_LOCATION_SELECTOR = "main p:has(> span + span)"
+LOCATION_SEPARATOR = "·"
+# Etiquetas de la cabecera (como «Hybrid» o «Full-time»), que son el único texto de su elemento.
 DETAIL_MODALITY_SELECTOR = (
-    ".job-details-fit-level-preferences button, "
-    ".job-details-jobs-unified-top-card__workplace-type"
-)
-DETAIL_SENIORITY_SELECTOR = (
-    ".description__job-criteria-item:nth-child(1) .description__job-criteria-text"
+    "main :text-matches('^(remote|hybrid|on-site|remoto|híbrido|presencial)$', 'i')"
 )
 DETAIL_CONTRACT_TYPE_SELECTOR = (
-    ".description__job-criteria-item:nth-child(2) .description__job-criteria-text"
+    "main :text-matches('^(full-time|part-time|contract|temporary|internship|"
+    "jornada completa|media jornada|contrato|temporal|prácticas)$', 'i')"
 )
-DETAIL_SECTOR_SELECTOR = (
-    ".description__job-criteria-item:nth-child(4) .description__job-criteria-text"
-)
-DETAIL_DESCRIPTION_SELECTOR = (
-    "#job-details, .jobs-description__content, .show-more-less-html__markup"
-)
+# Milisegundos que se espera a que la página pinte la descripción.
+DETAIL_WAIT_MS = 15_000
 
 # Palabras de la modalidad publicada (en minúsculas) y su valor.
 MODALITY_WORDS = {
