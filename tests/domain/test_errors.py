@@ -34,6 +34,10 @@ CODES = [
     ("store", "malformed", Kind.VALIDATION),
     ("mark", "unknown", Kind.NOT_FOUND),
     ("mark", "invalid", Kind.VALIDATION),
+    ("activity", "malformed", Kind.VALIDATION),
+    ("activity", "invalid", Kind.VALIDATION),
+    ("linkedin", "captcha", Kind.UNAVAILABLE),
+    ("linkedin", "verification", Kind.UNAVAILABLE),
 ]
 
 
@@ -93,3 +97,25 @@ def test_fail_raises_the_catalog_error() -> None:
 def test_code_outside_the_catalog_is_rejected(label: str, reason: str) -> None:
     with pytest.raises(ValueError):
         domain_error(label, reason)
+
+
+@pytest.mark.parametrize(
+    ("label", "reason"),
+    [
+        ("activity", "malformed"),
+        ("activity", "invalid"),
+        ("linkedin", "captcha"),
+        ("linkedin", "verification"),
+    ],
+)
+def test_activity_error_message_does_not_copy_the_cause(
+    label: str, reason: str
+) -> None:
+    # RNF-05: la causa se conserva, pero su texto no entra en el mensaje.
+    cause = ValueError("CENTINELA-7f3a")
+
+    error = domain_error(label, reason, cause=cause)
+
+    assert error.__cause__ is cause
+    assert "CENTINELA-7f3a" not in str(error)
+    assert f"{label}.{reason}" in str(error)

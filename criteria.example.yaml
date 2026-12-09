@@ -27,13 +27,16 @@ searches:
     # Antigüedad máxima de la oferta: últimas 24 horas (f_TPR=r86400).
     posted_within: r86400
 
-# Topes de cada ejecución.
+# Topes de cada ejecución y tope diario.
 limits:
   # Número máximo de búsquedas. Cada pareja de rol y lugar de searches cuenta
   # como una: una búsqueda con R roles y L lugares gasta R × L.
   max_searches: 3
   # Número máximo de ofertas que se abren.
   max_offers_opened: 30
+  # Número máximo de ofertas que se abren en un mismo día, sumando todas las
+  # ejecuciones de ese día.
+  max_offers_opened_per_day: 60
   # Puntuación mínima, sobre 100, para considerar que una oferta encaja.
   fit_threshold: 70
 

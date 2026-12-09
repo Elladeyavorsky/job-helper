@@ -17,6 +17,7 @@ from job_helper.domain import (
     SalaryPreference,
     ScoringRules,
     Search,
+    SearchQuery,
 )
 
 SEARCH = Search(
@@ -25,7 +26,9 @@ SEARCH = Search(
     modality=Modality.REMOTE,
     posted_within="r86400",
 )
-LIMITS = Limits(max_searches=3, max_offers_opened=30, fit_threshold=70)
+LIMITS = Limits(
+    max_searches=3, max_offers_opened=30, max_offers_opened_per_day=60, fit_threshold=70
+)
 SALARY = SalaryPreference(minimum=1000, desired=(2000, 3000))
 RUBRIC = Rubric(
     role_fit=30,
@@ -91,6 +94,48 @@ def test_valid_criteria_count_planned_searches() -> None:
     assert criteria.planned_searches() == 4
 
 
+def test_search_queries_pair_roles_and_locations_in_order() -> None:
+    first = replace(SEARCH, roles=("rol a", "rol b"), locations=("lugar a", "lugar b"))
+    second = Search(
+        roles=("rol c",),
+        locations=("lugar c",),
+        modality=Modality.HYBRID,
+        posted_within="r3600",
+    )
+    criteria = replace(
+        CRITERIA,
+        searches=(first, second),
+        limits=replace(LIMITS, max_searches=5),
+    )
+
+    queries = criteria.search_queries()
+
+    assert isinstance(queries, tuple)
+    assert [(query.role, query.location) for query in queries] == [
+        ("rol a", "lugar a"),
+        ("rol a", "lugar b"),
+        ("rol b", "lugar a"),
+        ("rol b", "lugar b"),
+        ("rol c", "lugar c"),
+    ]
+    assert queries[-1] == SearchQuery(
+        role="rol c",
+        location="lugar c",
+        modality=Modality.HYBRID,
+        posted_within="r3600",
+    )
+    assert {(query.modality, query.posted_within) for query in queries[:4]} == {
+        (Modality.REMOTE, "r86400")
+    }
+    assert len(queries) == criteria.planned_searches()
+
+
+def test_daily_limit_is_not_compared_with_run_limit() -> None:
+    # CB-10: cualquiera de los dos puede ser el mayor.
+    for per_run, per_day in ((30, 1), (1, 30)):
+        replace(LIMITS, max_offers_opened=per_run, max_offers_opened_per_day=per_day)
+
+
 @pytest.mark.parametrize("field", ["searches", "accepted_languages"])
 def test_criteria_list_cannot_be_empty(field: str) -> None:
     _assert_rule(CRITERIA, {field: ()}, "criteria.invalid", field)
@@ -106,6 +151,8 @@ def test_search_needs_a_role_and_a_location(field: str) -> None:
     [
         ("max_searches", 0),
         ("max_offers_opened", 0),
+        ("max_offers_opened_per_day", 0),
+        ("max_offers_opened_per_day", -1),
         ("fit_threshold", -1),
         ("fit_threshold", 101),
     ],
@@ -116,7 +163,12 @@ def test_limit_out_of_range(field: str, value: int) -> None:
 
 @pytest.mark.parametrize("threshold", [0, 100])
 def test_limits_accept_their_boundaries(threshold: int) -> None:
-    Limits(max_searches=1, max_offers_opened=1, fit_threshold=threshold)
+    Limits(
+        max_searches=1,
+        max_offers_opened=1,
+        max_offers_opened_per_day=1,
+        fit_threshold=threshold,
+    )
 
 
 @pytest.mark.parametrize(

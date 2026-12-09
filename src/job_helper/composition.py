@@ -28,6 +28,7 @@ CRITERIA_PATH = REPOSITORY_ROOT / "criteria.yaml"
 OFFERS_PATH = REPOSITORY_ROOT / "offers.yaml"
 ENV_PATH = REPOSITORY_ROOT / ".env"
 DATABASE_PATH = REPOSITORY_ROOT / "data" / "offers.sqlite3"
+ACTIVITY_LOG_PATH = REPOSITORY_ROOT / "data" / "linkedin_activity.log"
 DEFAULT_OLLAMA_MODEL = "llama3.2"
 DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
 

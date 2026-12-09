@@ -11,8 +11,16 @@ from job_helper.domain.criteria import (
     SalaryPreference,
     ScoringRules,
     Search,
+    SearchQuery,
 )
 from job_helper.domain.errors import DomainError, Kind, domain_error, fail
+from job_helper.domain.linkedin_activity import (
+    ActivityEntry,
+    ActivityEvent,
+    ReadingBudget,
+    StopReason,
+    opened_offers_on,
+)
 from job_helper.domain.modality import Modality
 from job_helper.domain.offer import Offer, OfferIdentity, same_identity
 from job_helper.domain.offer_scoring import (
@@ -50,6 +58,8 @@ from job_helper.domain.profile import Profile
 
 __all__ = [
     "BEST_OFFERS_LIMIT",
+    "ActivityEntry",
+    "ActivityEvent",
     "AspectScore",
     "Criteria",
     "DomainError",
@@ -69,6 +79,7 @@ __all__ = [
     "OfferStatus",
     "Preferences",
     "Profile",
+    "ReadingBudget",
     "RejectedOffer",
     "Rejection",
     "RejectionReason",
@@ -78,13 +89,16 @@ __all__ = [
     "ScoredOffer",
     "ScoringRules",
     "Search",
+    "SearchQuery",
     "Sighting",
+    "StopReason",
     "StoredScore",
     "TrackedOffer",
     "best_offers",
     "domain_error",
     "fail",
     "find_by_offer_id",
+    "opened_offers_on",
     "rank_offers",
     "record_sighting",
     "reuse_score",

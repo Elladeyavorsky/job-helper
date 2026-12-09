@@ -84,6 +84,7 @@ def test_loads_example_criteria() -> None:
     assert criteria.searches[0].posted_within == "r86400"
     assert criteria.limits.max_searches == 3
     assert criteria.limits.max_offers_opened == 30
+    assert criteria.limits.max_offers_opened_per_day == 60
     assert criteria.limits.fit_threshold == 70
     assert criteria.preferences.modalities == (Modality.REMOTE, Modality.HYBRID)
     assert all(type(item) is Modality for item in criteria.preferences.modalities)
@@ -110,6 +111,10 @@ def test_loads_example_criteria() -> None:
     ("keys", "field"),
     [
         (("limits", "max_searches"), "limits.max_searches"),
+        (
+            ("limits", "max_offers_opened_per_day"),
+            "limits.max_offers_opened_per_day",
+        ),
         (("searches", 1, "modality"), "searches[1].modality"),
         (("rules",), "rules"),
     ],
@@ -171,6 +176,26 @@ def test_unexpected_key(tmp_path: Path, keys: Keys, field: str) -> None:
         (("limits", "max_searches"), True, "limits.max_searches"),
         (("limits", "fit_threshold"), "70", "limits.fit_threshold"),
         (("limits", "max_searches"), 3.5, "limits.max_searches"),
+        (
+            ("limits", "max_offers_opened_per_day"),
+            True,
+            "limits.max_offers_opened_per_day",
+        ),
+        (
+            ("limits", "max_offers_opened_per_day"),
+            "60",
+            "limits.max_offers_opened_per_day",
+        ),
+        (
+            ("limits", "max_offers_opened_per_day"),
+            60.5,
+            "limits.max_offers_opened_per_day",
+        ),
+        (
+            ("limits", "max_offers_opened_per_day"),
+            None,
+            "limits.max_offers_opened_per_day",
+        ),
         (("accepted_languages",), "español", "accepted_languages"),
         (("searches", 0, "roles", 0), "", "searches[0].roles[0]"),
         (("searches", 0, "roles", 0), "   ", "searches[0].roles[0]"),
@@ -224,6 +249,18 @@ def test_invalid_modality_or_posted_within(
         ),
         (("limits", "max_searches"), 2, "criteria.budget", "searches"),
         (("limits", "fit_threshold"), 101, "criteria.invalid", "limits.fit_threshold"),
+        (
+            ("limits", "max_offers_opened_per_day"),
+            0,
+            "criteria.invalid",
+            "limits.max_offers_opened_per_day",
+        ),
+        (
+            ("limits", "max_offers_opened_per_day"),
+            -1,
+            "criteria.invalid",
+            "limits.max_offers_opened_per_day",
+        ),
         (("searches", 1, "roles"), [], "criteria.invalid", "searches[1].roles"),
         (("searches",), [], "criteria.invalid", "searches"),
         (("accepted_languages",), [], "criteria.invalid", "accepted_languages"),
@@ -332,7 +369,10 @@ _REPEATED_MINIMUM = (_MINIMUM, _MINIMUM * 2)
 # Segunda `limits` en la raíz, válida: es la que se queda `safe_load`.
 _REPEATED_LIMITS = (
     "rules:\n",
-    "limits:\n  max_searches: 3\n  max_offers_opened: 30\n  fit_threshold: 70\nrules:\n",
+    (
+        "limits:\n  max_searches: 3\n  max_offers_opened: 30\n"
+        "  max_offers_opened_per_day: 60\n  fit_threshold: 70\nrules:\n"
+    ),
 )
 
 

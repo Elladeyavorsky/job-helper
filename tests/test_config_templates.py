@@ -131,7 +131,12 @@ def test_criteria_example_has_keys_and_types() -> None:
     _assert_types(
         criteria["limits"],
         "limits",
-        {"max_searches": int, "max_offers_opened": int, "fit_threshold": int},
+        {
+            "max_searches": int,
+            "max_offers_opened": int,
+            "max_offers_opened_per_day": int,
+            "fit_threshold": int,
+        },
     )
     _assert_types(
         criteria["preferences"],
@@ -180,6 +185,7 @@ def test_criteria_example_limits() -> None:
     assert limits == {
         "max_searches": 3,
         "max_offers_opened": 30,
+        "max_offers_opened_per_day": 60,
         "fit_threshold": 70,
     }
     assert all(type(value) is int for value in limits.values())
@@ -261,6 +267,13 @@ def test_git_ignores_real_files() -> None:
 def test_git_ignores_database() -> None:
     # Escenario 12 y RNF-03
     source = _ignore_source("data/offers.sqlite3")
+
+    assert source == ".gitignore", f"origen de la regla {source}"
+
+
+def test_git_ignores_activity_log() -> None:
+    # Escenario 14 y RNF-03
+    source = _ignore_source("data/linkedin_activity.log")
 
     assert source == ".gitignore", f"origen de la regla {source}"
 

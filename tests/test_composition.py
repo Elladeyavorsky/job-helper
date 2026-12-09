@@ -239,6 +239,14 @@ def test_database_builders(tmp_path: Path, build: Callable[..., object]) -> None
     assert not (tmp_path / "data").exists()
 
 
+def test_activity_log_path() -> None:
+    # RF-11 y escenario 14
+    assert composition.ACTIVITY_LOG_PATH == (
+        REPOSITORY_ROOT / "data" / "linkedin_activity.log"
+    )
+    assert composition.ACTIVITY_LOG_PATH.parent == composition.DATABASE_PATH.parent
+
+
 class FixedScorer:
     """Puntúa siempre igual y anota las ofertas que recibe."""
 

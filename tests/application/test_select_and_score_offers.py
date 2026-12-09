@@ -75,7 +75,12 @@ CRITERIA = Criteria(
             posted_within="r86400",
         ),
     ),
-    limits=Limits(max_searches=1, max_offers_opened=1, fit_threshold=70),
+    limits=Limits(
+        max_searches=1,
+        max_offers_opened=1,
+        max_offers_opened_per_day=1,
+        fit_threshold=70,
+    ),
     preferences=Preferences(
         levels=(),
         modalities=(),
