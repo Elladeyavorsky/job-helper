@@ -77,13 +77,18 @@ class UnscoredOfferSummary:
 
 @dataclass(frozen=True, kw_only=True)
 class OfferMarkSummary:
-    """Identificación de una oferta guardada y su marca, si la tiene."""
+    """Identificación de una oferta guardada y su marca, si la tiene.
+
+    `memory_updated` es `False` si la marca se guardó pero la memoria de
+    ofertas no respondió.
+    """
 
     offer_id: str
     url: str
     title: str
     company: str
     mark: str | None
+    memory_updated: bool
 
 
 def summarize_offer(
@@ -135,13 +140,14 @@ def summarize_unscored(offer: Offer, code: str) -> UnscoredOfferSummary:
     )
 
 
-def summarize_mark(tracked: TrackedOffer) -> OfferMarkSummary:
+def summarize_mark(tracked: TrackedOffer, *, memory_updated: bool) -> OfferMarkSummary:
     return OfferMarkSummary(
         offer_id=tracked.identity.offer_id,
         url=tracked.identity.url,
         title=tracked.identity.title,
         company=tracked.identity.company,
         mark=None if tracked.mark is None else tracked.mark.value,
+        memory_updated=memory_updated,
     )
 
 

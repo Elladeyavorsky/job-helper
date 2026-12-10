@@ -15,6 +15,7 @@ from job_helper.domain.offer_selection import (
     offer_rejections,
 )
 from job_helper.domain.profile import Profile
+from job_helper.domain.similar_offer import SimilarOffer
 from job_helper.domain.text_match import same_text
 
 
@@ -37,7 +38,11 @@ class StoredScore:
 
 @dataclass(frozen=True, kw_only=True)
 class TrackedOffer:
-    """Oferta guardada; `key` es `None` mientras no se ha guardado."""
+    """Oferta guardada; `key` es `None` mientras no se ha guardado.
+
+    `description` es `None` si se guardó antes de conservar la descripción y no
+    se ha vuelto a ver.
+    """
 
     key: int | None
     identity: OfferIdentity
@@ -46,6 +51,7 @@ class TrackedOffer:
     first_seen: date
     last_seen: date
     score: StoredScore | None
+    description: str | None = None
 
     def with_mark(self, mark: OfferMark | None) -> "TrackedOffer":
         """Copia con esa marca, o sin marca."""
@@ -113,11 +119,20 @@ def _take_match(offer: Offer, unmatched: list[TrackedOffer]) -> TrackedOffer | N
 
 
 def scoring_fingerprint(
-    *, offer: Offer, profile: Profile, criteria: Criteria, model: str
+    *,
+    offer: Offer,
+    profile: Profile,
+    criteria: Criteria,
+    model: str,
+    similar: Sequence[SimilarOffer] = (),
 ) -> str:
-    """Huella de todo lo que decide una nota."""
+    """Huella de todo lo que decide una nota, parecidas incluidas sin su orden."""
     # El repr de dataclasses congeladas, tuplas y enums es estable entre ejecuciones.
-    content = repr((offer, profile, criteria, model))
+    decided: tuple[object, ...] = (offer, profile, criteria, model)
+    if similar:
+        # Sin parecidas la huella es la de siempre: las notas guardadas siguen valiendo.
+        decided += (sorted((item.offer_id, item.mark.value) for item in similar),)
+    content = repr(decided)
     return hashlib.sha256(content.encode()).hexdigest()
 
 
@@ -155,6 +170,7 @@ def record_sighting(
             first_seen=today,
             last_seen=today,
             score=score,
+            description=sighting.offer.description,
         )
     return replace(
         tracked,
@@ -162,6 +178,7 @@ def record_sighting(
         status=status,
         last_seen=today,
         score=tracked.score if score is None else score,
+        description=sighting.offer.description,
     )
 
 

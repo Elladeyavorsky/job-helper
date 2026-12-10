@@ -13,6 +13,7 @@ from job_helper.domain import (
     Modality,
     ModelGuidance,
     Offer,
+    OfferMark,
     Preferences,
     Profile,
     Rubric,
@@ -20,6 +21,7 @@ from job_helper.domain import (
     SalaryPreference,
     ScoringRules,
     Search,
+    SimilarOffer,
 )
 from job_helper.infrastructure.ai.scoring_prompt import build_scoring_messages
 
@@ -220,3 +222,71 @@ def test_searched_roles_are_sent_once() -> None:
     ]
     assert "roles" in meaning
     assert "perfil" in meaning
+
+
+SIMILAR = (
+    SimilarOffer(
+        offer_id="parecida-1",
+        mark=OfferMark.APPLIED,
+        title="parecida-titulo-uno",
+        company="parecida-empresa-uno",
+    ),
+    SimilarOffer(
+        offer_id="parecida-2",
+        mark=OfferMark.NOT_INTERESTED,
+        title="parecida-titulo-dos",
+        company="parecida-empresa-dos",
+    ),
+    SimilarOffer(
+        offer_id="parecida-3",
+        mark=OfferMark.APPLIED,
+        title="parecida-titulo-tres",
+        company="parecida-empresa-tres",
+    ),
+)
+
+
+def test_similar_offers_block() -> None:
+    # Escenario 5 (lado del prompt): cada parecida lleva su marca, título y
+    # empresa, y ninguna descripción llega al modelo.
+    system, user = build_scoring_messages(
+        offer=OFFER, profile=PROFILE, criteria=_criteria(), similar=SIMILAR
+    )
+
+    assert isinstance(system, SystemMessage)
+    assert isinstance(user, HumanMessage)
+    assert user.content.count("# Ofertas parecidas que la persona ya marcó") == 1
+    block = user.content.split("# Ofertas parecidas que la persona ya marcó", 1)[1]
+    block = block.split("# Oferta\n", 1)[0]
+    lines = [line for line in block.splitlines() if line.startswith("- ")]
+    assert lines == [
+        "- applied (la persona se postuló): parecida-titulo-uno, parecida-empresa-uno",
+        (
+            "- not_interested (a la persona no le interesó): "
+            "parecida-titulo-dos, parecida-empresa-dos"
+        ),
+        "- applied (la persona se postuló): parecida-titulo-tres, parecida-empresa-tres",
+    ]
+    assert "applied sube la nota" in block
+    assert "parecida a una marcada como not_interested" in block
+    assert "oferta-descripcion" in user.content
+    assert "parecida-descripcion" not in user.content
+
+
+def test_without_similar_messages_unchanged() -> None:
+    # Escenario 6: sin parecidas, los mensajes son los de siempre, sin bloque
+    # nuevo, y pasar una lista vacía no cambia nada.
+    default = build_scoring_messages(offer=OFFER, profile=PROFILE, criteria=_criteria())
+    empty = build_scoring_messages(
+        offer=OFFER, profile=PROFILE, criteria=_criteria(), similar=()
+    )
+
+    assert [type(message) for message in empty] == [
+        type(message) for message in default
+    ]
+    assert [message.content for message in empty] == [
+        message.content for message in default
+    ]
+    for message in default:
+        assert "Ofertas parecidas" not in message.content
+        assert "applied sube la nota" not in message.content

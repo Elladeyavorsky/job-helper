@@ -308,3 +308,46 @@ def test_git_does_not_ignore_notebook() -> None:
     )
 
     assert result.returncode == 1
+
+
+def _memory_warning(function: ast.FunctionDef, field: str) -> ast.If:
+    """El `if` que avisa cuando `field` es falso."""
+    guards = [
+        node
+        for node in function.body
+        if isinstance(node, ast.If)
+        and ast.unparse(node.test).startswith("not ")
+        and ast.unparse(node.test).endswith(f".{field}")
+    ]
+    assert len(guards) == 1
+    return guards[0]
+
+
+def test_notebook_warns_without_memory() -> None:
+    # RF-12 y RNF-07
+    nodes = _nodes()
+    functions = _functions(nodes)
+    assert len(_calls(nodes, "show_selection")) == 2
+    assert len(_calls(nodes, "show_mark")) == 2
+
+    for name, field in (
+        ("show_selection", "memory_available"),
+        ("show_mark", "memory_updated"),
+    ):
+        guard = _memory_warning(functions[name], field)
+        text = "".join(
+            node.value
+            for node in ast.walk(guard)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        )
+        assert "Aviso" in text
+        assert "memoria" in text
+        assert any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "print"
+            for node in ast.walk(guard)
+        )
+        # El aviso no copia el `offer_id` ni la marca.
+        assert "offer_id" not in ast.unparse(guard)
+        assert ".mark" not in ast.unparse(guard)

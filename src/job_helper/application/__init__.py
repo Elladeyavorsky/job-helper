@@ -10,6 +10,7 @@ from job_helper.application.linkedin_session import LinkedInSession
 from job_helper.application.log_in_to_linkedin import LogInToLinkedIn
 from job_helper.application.mark_offer import MarkOffer
 from job_helper.application.offer_board import OfferBoard
+from job_helper.application.offer_memory import OfferMemory
 from job_helper.application.offer_scorer import OfferScorer
 from job_helper.application.offer_source import OfferSource
 from job_helper.application.offer_store import OfferStore
@@ -54,6 +55,7 @@ __all__ = [
     "MarkOffer",
     "OfferBoard",
     "OfferMarkSummary",
+    "OfferMemory",
     "OfferScorer",
     "OfferSource",
     "OfferStore",

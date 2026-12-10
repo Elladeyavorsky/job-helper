@@ -13,6 +13,7 @@ from job_helper.application import (
     DomainError,
     LeftOutOfferSummary,
     MarkOffer,
+    OfferMemory,
     OfferScorer,
     OfferSource,
     OfferStore,
@@ -26,10 +27,12 @@ from job_helper.application import (
     UnscoredOfferSummary,
 )
 from job_helper.domain import (
+    SIMILAR_OFFERS_LIMIT,
     AspectScore,
     Criteria,
     Exclusions,
     Limits,
+    MarkedOffer,
     Modality,
     ModelGuidance,
     Offer,
@@ -43,6 +46,7 @@ from job_helper.domain import (
     SalaryPreference,
     ScoringRules,
     Search,
+    SimilarOffer,
     StoredScore,
     TrackedOffer,
     domain_error,
@@ -227,12 +231,19 @@ class FakeScorer(OfferScorer):
         self._calls = calls
         self._answers = {key: list(value) for key, value in (answers or {}).items()}
         self.requests: list[tuple[Offer, Profile, Criteria]] = []
+        self.similar_requests: list[tuple[SimilarOffer, ...]] = []
 
     def score_aspects(
-        self, *, offer: Offer, profile: Profile, criteria: Criteria
+        self,
+        *,
+        offer: Offer,
+        profile: Profile,
+        criteria: Criteria,
+        similar: Sequence[SimilarOffer] = (),
     ) -> tuple[AspectScore, ...]:
         self._calls.append(f"score {offer.offer_id}")
         self.requests.append((offer, profile, criteria))
+        self.similar_requests.append(tuple(similar))
         if offer.offer_id not in self._answers:
             return _aspects()
         answer = self._answers[offer.offer_id].pop(0)
@@ -279,11 +290,62 @@ class FakeStore(OfferStore):
         return {item.identity.offer_id: item for item in self.offers}
 
 
+class FakeOfferMemory(OfferMemory):
+    """Memoria en un diccionario que anota cada llamada en `calls`.
+
+    `similar` son las parecidas de cualquier oferta. `error` hace fallar cada
+    operación; `similar_errors` solo la búsqueda de las ofertas que nombra.
+    """
+
+    def __init__(
+        self,
+        calls: list[str] | None = None,
+        *,
+        entries: Sequence[MarkedOffer] = (),
+        similar: Sequence[SimilarOffer] = (),
+        error: DomainError | None = None,
+        similar_errors: dict[str, DomainError] | None = None,
+    ) -> None:
+        self._calls = [] if calls is None else calls
+        self.entries: dict[str, MarkedOffer] = {item.offer_id: item for item in entries}
+        self.similar = tuple(similar)
+        self._error = error
+        self._similar_errors = similar_errors or {}
+        self.searched: list[str] = []
+        self.limits: list[int] = []
+
+    def _touch(self, call: str) -> None:
+        self._calls.append(f"memory {call}")
+        if self._error:
+            raise self._error
+
+    def remembered_marks(self) -> dict[str, OfferMark]:
+        self._touch("marks")
+        return {offer_id: item.mark for offer_id, item in self.entries.items()}
+
+    def remember(self, offer: MarkedOffer) -> None:
+        self._touch(f"remember {offer.offer_id}")
+        self.entries[offer.offer_id] = offer
+
+    def forget(self, offer_id: str) -> None:
+        self._touch(f"forget {offer_id}")
+        self.entries.pop(offer_id, None)
+
+    def find_similar(self, offer: Offer, *, limit: int) -> tuple[SimilarOffer, ...]:
+        self._touch(f"similar {offer.offer_id}")
+        self.searched.append(offer.offer_id)
+        self.limits.append(limit)
+        if offer.offer_id in self._similar_errors:
+            raise self._similar_errors[offer.offer_id]
+        return self.similar
+
+
 def _use_case(
     calls: list[str],
     *offers: Offer,
     scorer: FakeScorer | None = None,
     store: OfferStore | None = None,
+    memory: OfferMemory | None = None,
     profiles: FakeProfileSource | None = None,
     criteria: FakeCriteriaSource | None = None,
     today: Callable[[], date] = lambda: TODAY,
@@ -294,6 +356,7 @@ def _use_case(
         offers=FakeOfferSource(calls, offers),
         scorer=scorer or FakeScorer(calls),
         store=store or FakeStore(),
+        memory=FakeOfferMemory() if memory is None else memory,
         today=today,
     )
 
@@ -331,6 +394,7 @@ def test_changed_criteria_change_rejection() -> None:
         ),
         scorer=scorer,
         store=FakeStore(),
+        memory=FakeOfferMemory(),
         today=lambda: TODAY,
     )
 
@@ -436,6 +500,7 @@ def test_result_shape() -> None:
     result = _use_case(calls, *offers, scorer=FakeScorer(calls, answers)).execute()
 
     assert asdict(result) == {
+        "memory_available": True,
         "best": tuple(
             _scored_fields(name, 90) for name in ("n1", "n2", "n3", "n4", "n5")
         ),
@@ -468,7 +533,9 @@ def test_result_shape() -> None:
     ("data", "field"),
     [
         (
-            SelectedAndScoredOffers(best=(), left_out=(), rejected=(), unscored=()),
+            SelectedAndScoredOffers(
+                best=(), left_out=(), rejected=(), unscored=(), memory_available=True
+            ),
             "best",
         ),
         (
@@ -602,6 +669,7 @@ def test_load_error_does_not_call_scorer(
         offers=FakeOfferSource(calls, (_offer("a"),), errors.get("offers")),
         scorer=FakeScorer(calls),
         store=FakeStore(calls),
+        memory=FakeOfferMemory(calls),
         today=lambda: TODAY,
     )
 
@@ -618,7 +686,7 @@ def test_no_offers() -> None:
     result = _use_case(calls).execute()
 
     assert result == SelectedAndScoredOffers(
-        best=(), left_out=(), rejected=(), unscored=()
+        best=(), left_out=(), rejected=(), unscored=(), memory_available=True
     )
     assert calls == ["profile", "criteria", "offers"]
 
@@ -719,7 +787,9 @@ def test_not_interested_offer_gives_up_its_place() -> None:
     first = _use_case(calls, *offers, store=store).execute()
     assert _ids(first.best) == ["a", "b", "c", "d", "e"]
 
-    MarkOffer(store=store).execute(offer_id="b", mark="not_interested")
+    MarkOffer(store=store, memory=FakeOfferMemory()).execute(
+        offer_id="b", mark="not_interested"
+    )
     scorer = FakeScorer(calls)
     # Con otro modelo se puntúa todo de nuevo, salvo la marcada.
     scorer.model = "otro modelo"
@@ -743,7 +813,9 @@ def test_applied_offer_is_rejected() -> None:
     _use_case(calls, _offer("a"), store=store).execute()
     score = store.by_id()["a"].score
 
-    MarkOffer(store=store).execute(offer_id="a", mark="applied")
+    MarkOffer(store=store, memory=FakeOfferMemory()).execute(
+        offer_id="a", mark="applied"
+    )
     scorer = FakeScorer(calls)
     result = _use_case(calls, _offer("a"), scorer=scorer, store=store).execute()
 
@@ -768,10 +840,12 @@ def test_unmarked_offer_competes_again() -> None:
     store = FakeStore()
     offers = (_offer("a"), _offer("b"))
     first = _use_case(calls, *offers, store=store).execute()
-    MarkOffer(store=store).execute(offer_id="a", mark="applied")
+    MarkOffer(store=store, memory=FakeOfferMemory()).execute(
+        offer_id="a", mark="applied"
+    )
     _use_case(calls, *offers, store=store).execute()
 
-    UnmarkOffer(store=store).execute(offer_id="a")
+    UnmarkOffer(store=store, memory=FakeOfferMemory()).execute(offer_id="a")
     scorer = FakeScorer(calls)
     result = _use_case(calls, *offers, scorer=scorer, store=store).execute()
 
@@ -786,7 +860,9 @@ def test_known_offer_keeps_first_seen() -> None:
     _use_case(
         calls, _offer("a"), _offer("gone"), store=store, today=lambda: BEFORE
     ).execute()
-    MarkOffer(store=store).execute(offer_id="a", mark="applied")
+    MarkOffer(store=store, memory=FakeOfferMemory()).execute(
+        offer_id="a", mark="applied"
+    )
     gone = store.by_id()["gone"]
     renamed = _offer(
         "new",
@@ -962,11 +1038,18 @@ class ActingScorer(FakeScorer):
         self._act = act
 
     def score_aspects(
-        self, *, offer: Offer, profile: Profile, criteria: Criteria
+        self,
+        *,
+        offer: Offer,
+        profile: Profile,
+        criteria: Criteria,
+        similar: Sequence[SimilarOffer] = (),
     ) -> tuple[AspectScore, ...]:
         if offer.offer_id == self._during:
             self._act()
-        return super().score_aspects(offer=offer, profile=profile, criteria=criteria)
+        return super().score_aspects(
+            offer=offer, profile=profile, criteria=criteria, similar=similar
+        )
 
 
 def _stored_a(store: OfferStore) -> TrackedOffer:
@@ -980,7 +1063,9 @@ def _store_with_a(tmp_path: Path, mark: str | None) -> SqliteOfferStore:
     store = SqliteOfferStore(tmp_path / "offers.sqlite3")
     _use_case([], _offer("a"), store=store, today=lambda: BEFORE).execute()
     if mark:
-        MarkOffer(store=store).execute(offer_id="a", mark=mark)
+        MarkOffer(store=store, memory=FakeOfferMemory()).execute(
+            offer_id="a", mark=mark
+        )
     return store
 
 
@@ -998,7 +1083,10 @@ def test_mark_changed_during_run_is_kept(
     store = _store_with_a(tmp_path, before)
     # «b» es nueva: se puntúa después de leer las guardadas y antes de guardar.
     scorer = ActingScorer(
-        "b", lambda: MarkOffer(store=store).execute(offer_id="a", mark=during)
+        "b",
+        lambda: MarkOffer(store=store, memory=FakeOfferMemory()).execute(
+            offer_id="a", mark=during
+        ),
     )
 
     _use_case([], _offer("a"), _offer("b"), scorer=scorer, store=store).execute()
@@ -1012,7 +1100,12 @@ def test_mark_changed_during_run_is_kept(
 
 def test_mark_removed_during_run_is_kept(tmp_path: Path) -> None:
     store = _store_with_a(tmp_path, "applied")
-    scorer = ActingScorer("b", lambda: UnmarkOffer(store=store).execute(offer_id="a"))
+    scorer = ActingScorer(
+        "b",
+        lambda: UnmarkOffer(store=store, memory=FakeOfferMemory()).execute(
+            offer_id="a"
+        ),
+    )
 
     result = _use_case(
         [], _offer("a"), _offer("b"), scorer=scorer, store=store
@@ -1024,3 +1117,138 @@ def test_mark_removed_during_run_is_kept(tmp_path: Path) -> None:
     stored = _stored_a(store)
     assert stored.mark is None
     assert (stored.status, stored.last_seen) == (OfferStatus.REJECTED, TODAY)
+
+
+def _sim(offer_id: str, mark: OfferMark = OfferMark.APPLIED) -> SimilarOffer:
+    return SimilarOffer(
+        offer_id=offer_id,
+        mark=mark,
+        title=f"Puesto {offer_id}",
+        company=f"Empresa {offer_id}",
+    )
+
+
+def _marked(offer_id: str, mark: OfferMark) -> MarkedOffer:
+    """Lo que la memoria guarda de `_offer(offer_id)` marcada."""
+    return MarkedOffer(
+        offer_id=offer_id,
+        title=f"Puesto {offer_id}",
+        company=f"Empresa {offer_id}",
+        location=None,
+        description=f"Descripción {offer_id}",
+        mark=mark,
+    )
+
+
+def test_syncs_memory_before_scoring() -> None:
+    # Escenario 4
+    calls: list[str] = []
+    store = FakeStore()
+    _use_case([], _offer("a"), _offer("c"), store=store, today=lambda: BEFORE).execute()
+    MarkOffer(store=store, memory=FakeOfferMemory()).execute(
+        offer_id="a", mark="applied"
+    )
+    memory = FakeOfferMemory(
+        calls,
+        entries=(
+            _marked("a", OfferMark.NOT_INTERESTED),
+            _marked("z", OfferMark.APPLIED),
+        ),
+    )
+
+    _use_case(
+        calls, _offer("a"), _offer("c"), _offer("b"), store=store, memory=memory
+    ).execute()
+
+    assert memory.entries == {"a": _marked("a", OfferMark.APPLIED)}
+    assert calls.index("memory remember a") < calls.index("score b")
+    assert calls.index("memory forget z") < calls.index("score b")
+
+
+def test_passes_at_most_three_similar() -> None:
+    # Escenario 5
+    calls: list[str] = []
+    scorer = FakeScorer(calls)
+    similar = (_sim("a"), _sim("x1"), _sim("x2"), _sim("x3"), _sim("x4"))
+    memory = FakeOfferMemory(calls, similar=similar)
+
+    result = _use_case(calls, _offer("a"), scorer=scorer, memory=memory).execute()
+
+    # La propia oferta («a») no cuenta como parecida.
+    assert scorer.similar_requests == [(_sim("x1"), _sim("x2"), _sim("x3"))]
+    assert memory.limits == [SIMILAR_OFFERS_LIMIT]
+    assert result.memory_available is True
+
+
+def test_new_similar_offer_rescores() -> None:
+    # Escenario 7 y escenario 8 con la misma memoria
+    calls: list[str] = []
+    store = FakeStore()
+    first = FakeScorer(calls)
+    _use_case(
+        [], _offer("a"), scorer=first, store=store, today=lambda: BEFORE
+    ).execute()
+    assert _requested(first) == ["a"]
+
+    changed = FakeScorer(calls)
+    memory = FakeOfferMemory(calls, similar=(_sim("x"),))
+    _use_case(calls, _offer("a"), scorer=changed, store=store, memory=memory).execute()
+    assert _requested(changed) == ["a"]
+    assert changed.similar_requests == [(_sim("x"),)]
+
+    unchanged = FakeScorer(calls)
+    _use_case(
+        calls, _offer("a"), scorer=unchanged, store=store, memory=memory
+    ).execute()
+    assert _requested(unchanged) == []
+
+
+def test_scores_without_memory_when_unreachable() -> None:
+    # Escenario 9
+    calls: list[str] = []
+    scorer = FakeScorer(calls)
+    memory = FakeOfferMemory(calls, error=_error("memory.unreachable"))
+    store = FakeStore()
+
+    result = _use_case(
+        calls, _offer("a"), scorer=scorer, store=store, memory=memory
+    ).execute()
+
+    assert result.memory_available is False
+    assert _ids(result.best) == ["a"]
+    assert scorer.similar_requests == [()]
+    assert memory.searched == []
+    assert store.by_id()["a"].status is OfferStatus.SCORED
+
+
+def test_memory_failure_midway_continues_without_memory() -> None:
+    # CB-01
+    calls: list[str] = []
+    scorer = FakeScorer(calls)
+    memory = FakeOfferMemory(
+        calls,
+        similar=(_sim("x"),),
+        similar_errors={"b": _error("memory.unreachable")},
+    )
+
+    result = _use_case(
+        calls, _offer("a"), _offer("b"), _offer("c"), scorer=scorer, memory=memory
+    ).execute()
+
+    assert memory.searched == ["a", "b"]
+    assert scorer.similar_requests == [(_sim("x"),), (), ()]
+    assert result.memory_available is False
+    assert sorted(_ids(result.best)) == ["a", "b", "c"]
+
+
+def test_other_memory_error_is_raised() -> None:
+    # CB-07: solo la memoria que no responde se tolera; el resto sube sin guardar.
+    error = _error("store.malformed")
+    store = FakeStore()
+    memory = FakeOfferMemory(similar_errors={"a": error})
+
+    with pytest.raises(DomainError) as raised:
+        _use_case([], _offer("a"), store=store, memory=memory).execute()
+
+    assert raised.value is error
+    assert store.saves == []

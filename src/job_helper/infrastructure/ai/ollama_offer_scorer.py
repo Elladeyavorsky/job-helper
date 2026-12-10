@@ -1,6 +1,7 @@
 """Puntúa los aspectos de una oferta con un modelo local de Ollama."""
 
 import re
+from collections.abc import Sequence
 from urllib.parse import urlsplit
 
 import httpx
@@ -17,6 +18,7 @@ from job_helper.domain import (
     Offer,
     Profile,
     RubricAspect,
+    SimilarOffer,
     domain_error,
     fail,
 )
@@ -77,9 +79,16 @@ class OllamaOfferScorer:
         return self._model
 
     def score_aspects(
-        self, *, offer: Offer, profile: Profile, criteria: Criteria
+        self,
+        *,
+        offer: Offer,
+        profile: Profile,
+        criteria: Criteria,
+        similar: Sequence[SimilarOffer] = (),
     ) -> tuple[AspectScore, ...]:
-        content = self._ask(offer=offer, profile=profile, criteria=criteria)
+        content = self._ask(
+            offer=offer, profile=profile, criteria=criteria, similar=similar
+        )
         try:
             answer = ScoringAnswer.model_validate_json(content)
         except ValidationError as error:
@@ -93,9 +102,16 @@ class OllamaOfferScorer:
             for aspect in RubricAspect
         )
 
-    def _ask(self, *, offer: Offer, profile: Profile, criteria: Criteria) -> str | list:
+    def _ask(
+        self,
+        *,
+        offer: Offer,
+        profile: Profile,
+        criteria: Criteria,
+        similar: Sequence[SimilarOffer],
+    ) -> str | list:
         messages = build_scoring_messages(
-            offer=offer, profile=profile, criteria=criteria
+            offer=offer, profile=profile, criteria=criteria, similar=similar
         )
         try:
             # El trazado de LangSmith, si el entorno lo activa, enviaría el

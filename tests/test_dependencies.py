@@ -63,7 +63,35 @@ def test_contract_keeps_ollama_in_ai_adapter() -> None:
     } == {
         "job_helper.infrastructure.ai -> ollama",
         "job_helper.infrastructure.ai.** -> ollama",
+        "job_helper.infrastructure.memory -> ollama",
+        "job_helper.infrastructure.memory.** -> ollama",
     }
+
+
+def test_contract_keeps_memory_libraries_in_memory_adapter() -> None:
+    # Escenario 12 y RNF-05
+    [contract] = [
+        contract
+        for contract in PYPROJECT["tool"]["importlinter"]["contracts"]
+        if {"mem0", "qdrant_client"} <= set(contract.get("forbidden_modules", ()))
+    ]
+
+    assert contract["type"] == "forbidden"
+    assert contract["source_modules"] == ["job_helper"]
+    assert set(contract["forbidden_modules"]) == {"mem0", "qdrant_client"}
+    assert set(contract["ignore_imports"]) == {
+        "job_helper.infrastructure.memory -> mem0",
+        "job_helper.infrastructure.memory -> qdrant_client",
+        "job_helper.infrastructure.memory.** -> mem0",
+        "job_helper.infrastructure.memory.** -> qdrant_client",
+    }
+
+
+def test_memory_libraries_are_runtime_dependencies() -> None:
+    # RF-02 y RNF-06: Mem0 y el cliente de Qdrant son dependencias de ejecución.
+    for name in ("mem0ai", "qdrant-client"):
+        assert name in _names(PYPROJECT["project"]["dependencies"])
+        assert name not in _names(PYPROJECT["dependency-groups"]["dev"])
 
 
 def test_contract_keeps_libraries_out_of_inner_layers() -> None:

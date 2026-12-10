@@ -21,7 +21,9 @@ from job_helper.domain import (
     fail,
 )
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
+# La versión 1 no tenía la columna `description`; se migra al abrirla.
+_PREVIOUS_SCHEMA_VERSION = 1
 
 # Columnas de `tracked_offers` que escribe el adaptador, además de `id`.
 _COLUMNS = {
@@ -37,7 +39,13 @@ _COLUMNS = {
     "total": "REAL",
     "aspects": "TEXT",
     "fingerprint": "TEXT",
+    "description": "TEXT",
 }
+_PREVIOUS_COLUMNS = {name for name in _COLUMNS if name != "description"}
+_MIGRATE = (
+    "ALTER TABLE tracked_offers ADD COLUMN description TEXT",
+    f"PRAGMA user_version = {_SCHEMA_VERSION}",
+)
 
 _CREATE_TABLE = (
     "CREATE TABLE tracked_offers (id INTEGER PRIMARY KEY, "
@@ -107,18 +115,34 @@ class SqliteOfferStore(OfferStore):
             self._malformed(cause=error)
 
     def _has_table(self, connection: sqlite3.Connection) -> bool:
-        """Dice si la tabla existe; falla si la base de datos no es la esperada."""
+        """Dice si la tabla existe; falla si la base de datos no es la esperada.
+
+        Una base de datos de la versión anterior pasa a la actual.
+        """
         [version] = connection.execute("PRAGMA user_version").fetchone()
-        if version not in (0, _SCHEMA_VERSION):
+        if version not in (0, _PREVIOUS_SCHEMA_VERSION, _SCHEMA_VERSION):
             self._malformed()
         columns = {
             row[1] for row in connection.execute("PRAGMA table_info(tracked_offers)")
         }
         if not columns and version == 0:
             return False
-        if columns != {"id", *_COLUMNS}:
+        if version == _PREVIOUS_SCHEMA_VERSION:
+            if columns != {"id", *_PREVIOUS_COLUMNS}:
+                self._malformed()
+            self._migrate(connection)
+        elif columns != {"id", *_COLUMNS}:
             self._malformed()
         return True
+
+    def _migrate(self, connection: sqlite3.Connection) -> None:
+        """Añade la columna y la versión nuevas en una sola transacción.
+
+        Se confirma en cuanto acaba, también al leer: antes no hay cambios.
+        """
+        with connection:
+            for statement in _MIGRATE:
+                connection.execute(statement)
 
     def _to_offer(self, row: sqlite3.Row) -> TrackedOffer:
         return TrackedOffer(
@@ -137,6 +161,9 @@ class SqliteOfferStore(OfferStore):
             first_seen=self._date(row, "first_seen"),
             last_seen=self._date(row, "last_seen"),
             score=self._score(row),
+            description=(
+                None if row["description"] is None else self._text(row, "description")
+            ),
         )
 
     def _text(self, row: sqlite3.Row, column: str) -> str:
@@ -244,4 +271,5 @@ def _to_row(offer: TrackedOffer) -> dict[str, object]:
             ]
         ),
         "fingerprint": None if score is None else score.fingerprint,
+        "description": offer.description,
     }

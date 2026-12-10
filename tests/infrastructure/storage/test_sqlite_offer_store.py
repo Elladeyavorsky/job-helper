@@ -99,8 +99,8 @@ def test_save_and_load_round_trip(tmp_path: Path) -> None:
     assert tuple(replace(offer, key=None) for offer in loaded) == offers
 
 
-def test_table_has_no_profile_criteria_or_description(tmp_path: Path) -> None:
-    # RF-02
+def test_table_has_no_profile_or_criteria(tmp_path: Path) -> None:
+    # RF-02 y RF-10
     path = _saved(tmp_path)
 
     columns = {row[1] for row in _execute(path, "PRAGMA table_info(tracked_offers)")}
@@ -119,8 +119,9 @@ def test_table_has_no_profile_criteria_or_description(tmp_path: Path) -> None:
         "total",
         "aspects",
         "fingerprint",
+        "description",
     }
-    assert _execute(path, "PRAGMA user_version") == [(1,)]
+    assert _execute(path, "PRAGMA user_version") == [(2,)]
 
 
 def test_save_updates_by_key_and_keeps_the_rest(tmp_path: Path) -> None:
@@ -192,7 +193,35 @@ def test_save_offer_mark_changes_only_mark(
     store.save_offer_mark(read.key, mark)
 
     assert store.load_tracked_offers() == (replace(run, mark=mark), other)
-    assert _execute(path, "PRAGMA user_version") == [(1,)]
+    assert _execute(path, "PRAGMA user_version") == [(2,)]
+
+
+def test_description_is_saved_and_loaded(tmp_path: Path) -> None:
+    # RF-10
+    path = _database(tmp_path)
+    store = SqliteOfferStore(path)
+
+    store.save_tracked_offers((_tracked("a", description="texto de la oferta"),))
+
+    assert store.load_tracked_offers()[0].description == "texto de la oferta"
+
+
+def test_version_1_is_migrated_and_keeps_rows(tmp_path: Path) -> None:
+    # Escenario 13 y RF-10
+    path = _saved(tmp_path)
+    before = SqliteOfferStore(path).load_tracked_offers()
+    # Una base de la versión anterior: sin `description` y con `user_version` 1.
+    _execute(path, "ALTER TABLE tracked_offers DROP COLUMN description")
+    _execute(path, "PRAGMA user_version = 1")
+    store = SqliteOfferStore(path)
+
+    loaded = store.load_tracked_offers()
+
+    assert loaded == before
+    assert loaded[0].description is None
+    assert _execute(path, "PRAGMA user_version") == [(2,)]
+    store.save_tracked_offers((replace(loaded[0], description="nueva"),))
+    assert store.load_tracked_offers()[0].description == "nueva"
 
 
 def test_save_offer_mark_without_row_changes_nothing(tmp_path: Path) -> None:
@@ -330,7 +359,7 @@ def _assert_malformed(caught: pytest.ExceptionInfo[DomainError], path: Path) -> 
             "ALTER TABLE tracked_offers ADD COLUMN extra TEXT", id="columna-de-mas"
         ),
         pytest.param("DROP TABLE tracked_offers", id="version-sin-tabla"),
-        pytest.param("PRAGMA user_version = 2", id="version-desconocida"),
+        pytest.param("PRAGMA user_version = 3", id="version-desconocida"),
     ],
 )
 def test_malformed_database(tmp_path: Path, damage: str | None) -> None:
