@@ -26,6 +26,7 @@ import pytest
         "job_helper.application.activity_log",
         "job_helper.application.offer_board",
         "job_helper.application.read_linkedin_offers",
+        "job_helper.application.read_and_select_linkedin_offers",
         "job_helper.application.linkedin_session",
         "job_helper.application.log_in_to_linkedin",
         "job_helper.domain",

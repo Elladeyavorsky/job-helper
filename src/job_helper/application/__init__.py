@@ -23,6 +23,10 @@ from job_helper.application.offer_summaries import (
     UnscoredOfferSummary,
 )
 from job_helper.application.profile_source import ProfileSource
+from job_helper.application.read_and_select_linkedin_offers import (
+    LinkedInSelection,
+    ReadAndSelectLinkedInOffers,
+)
 from job_helper.application.read_linkedin_offers import (
     LinkedInReading,
     ReadLinkedInOffers,
@@ -44,6 +48,7 @@ __all__ = [
     "DomainError",
     "LeftOutOfferSummary",
     "LinkedInReading",
+    "LinkedInSelection",
     "LinkedInSession",
     "LogInToLinkedIn",
     "MarkOffer",
@@ -55,6 +60,7 @@ __all__ = [
     "OfferSummary",
     "ProfileAndCriteriaCheck",
     "ProfileSource",
+    "ReadAndSelectLinkedInOffers",
     "ReadLinkedInOffers",
     "RejectionSummary",
     "ScoreOffers",

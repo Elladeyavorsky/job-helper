@@ -186,6 +186,52 @@ def test_notebook_loads_env_and_runs_use_case() -> None:
     )
 
 
+def test_notebook_runs_linkedin_use_case() -> None:
+    # Escenario 9, RF-08, RF-09 y RNF-03
+    nodes = _nodes()
+    imports = {
+        (node.module, alias.name)
+        for node in nodes
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+    }
+    assert (
+        "job_helper.composition",
+        "build_read_and_select_linkedin_offers",
+    ) in imports
+
+    [build] = _calls(nodes, "build_read_and_select_linkedin_offers")
+    assert build.args == []
+    assert build.keywords == []
+    assert any(
+        isinstance(node, ast.Attribute)
+        and node.attr == "execute"
+        and node.value is build
+        for node in nodes
+    )
+    # La llamada de ficheros locales sigue en el notebook.
+    assert len(_calls(nodes, "build_select_and_score_offers")) == 1
+
+    [attempt] = [
+        node
+        for node in nodes
+        if isinstance(node, ast.Try)
+        and _calls(list(ast.walk(node)), "build_read_and_select_linkedin_offers")
+    ]
+    [handler] = attempt.handlers
+    assert ast.unparse(handler.type) == "DomainError"
+
+    compared = {
+        node.comparators[0].value
+        for node in nodes
+        if isinstance(node, ast.Compare)
+        and ast.unparse(node.left) == f"{handler.name}.code"
+        and [type(op) for op in node.ops] == [ast.Eq]
+        and isinstance(node.comparators[0], ast.Constant)
+    }
+    assert compared == {"linkedin.session", "browser.in_use"}
+
+
 MARK_HELPERS = {
     "mark_offer": (["offer_id", "mark"], "build_mark_offer"),
     "unmark_offer": (["offer_id"], "build_unmark_offer"),
