@@ -24,6 +24,14 @@ from job_helper.domain.linkedin_activity import (
 from job_helper.domain.modality import Modality
 from job_helper.domain.offer import Offer, OfferIdentity, same_identity
 from job_helper.domain.offer_card import DiscardReason, OfferCard, discard_reason
+from job_helper.domain.offer_memory import (
+    SIMILAR_OFFERS_LIMIT,
+    MarkedOffer,
+    MemoryChanges,
+    marked_offer,
+    memory_changes,
+    similar_offers,
+)
 from job_helper.domain.offer_scoring import (
     BEST_OFFERS_LIMIT,
     AspectScore,
@@ -56,9 +64,11 @@ from job_helper.domain.offer_tracking import (
     scoring_fingerprint,
 )
 from job_helper.domain.profile import Profile
+from job_helper.domain.similar_offer import SimilarOffer
 
 __all__ = [
     "BEST_OFFERS_LIMIT",
+    "SIMILAR_OFFERS_LIMIT",
     "ActivityEntry",
     "ActivityEvent",
     "AspectScore",
@@ -70,6 +80,8 @@ __all__ = [
     "LeftOutOffer",
     "LeftOutReason",
     "Limits",
+    "MarkedOffer",
+    "MemoryChanges",
     "Modality",
     "ModelGuidance",
     "Offer",
@@ -94,6 +106,7 @@ __all__ = [
     "Search",
     "SearchQuery",
     "Sighting",
+    "SimilarOffer",
     "StopReason",
     "StoredScore",
     "TrackedOffer",
@@ -102,6 +115,8 @@ __all__ = [
     "domain_error",
     "fail",
     "find_by_offer_id",
+    "marked_offer",
+    "memory_changes",
     "opened_offers_on",
     "rank_offers",
     "record_sighting",
@@ -111,4 +126,5 @@ __all__ = [
     "score_offer",
     "scoring_fingerprint",
     "select_offers",
+    "similar_offers",
 ]

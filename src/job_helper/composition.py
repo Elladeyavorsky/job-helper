@@ -20,6 +20,7 @@ from job_helper.application import (
 )
 from job_helper.infrastructure.ai import OllamaOfferScorer
 from job_helper.infrastructure.browser import ChromeLinkedInSession, ChromeOfferBoard
+from job_helper.infrastructure.memory import Mem0OfferMemory
 from job_helper.infrastructure.storage import (
     MarkdownProfileSource,
     SqliteOfferStore,
@@ -36,6 +37,9 @@ ENV_PATH = REPOSITORY_ROOT / ".env"
 DATABASE_PATH = REPOSITORY_ROOT / "data" / "offers.sqlite3"
 ACTIVITY_LOG_PATH = REPOSITORY_ROOT / "data" / "linkedin_activity.log"
 CHROME_PROFILE_PATH = REPOSITORY_ROOT / "data" / "chrome-profile"
+MEMORY_DATA_PATH = REPOSITORY_ROOT / "data" / "mem0"
+# Qdrant del `docker-compose.yml`, publicado solo en esta dirección.
+QDRANT_URL = "http://127.0.0.1:6334"
 DEFAULT_OLLAMA_MODEL = "llama3.2"
 DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
 
@@ -55,6 +59,13 @@ def read_ollama_settings(environ: Mapping[str, str]) -> OllamaSettings:
         base_url=(
             environ.get("OLLAMA_BASE_URL", "").strip() or DEFAULT_OLLAMA_BASE_URL
         ),
+    )
+
+
+def _offer_memory(*, base_url: str, memory_data_path: Path) -> Mem0OfferMemory:
+    """Crea la memoria de ofertas marcadas; no conecta hasta la primera llamada."""
+    return Mem0OfferMemory(
+        qdrant_url=QDRANT_URL, ollama_base_url=base_url, data_dir=memory_data_path
     )
 
 
@@ -105,6 +116,7 @@ def build_select_and_score_offers(
     criteria_path: Path = CRITERIA_PATH,
     offers_path: Path = OFFERS_PATH,
     database_path: Path = DATABASE_PATH,
+    memory_data_path: Path = MEMORY_DATA_PATH,
     environ: Mapping[str, str] = os.environ,
 ) -> SelectAndScoreOffers:
     """Crea el caso de uso que descarta, puntúa con Ollama y reparte las ofertas."""
@@ -115,18 +127,43 @@ def build_select_and_score_offers(
         offers=YamlOfferSource(offers_path),
         scorer=OllamaOfferScorer(model=settings.model, base_url=settings.base_url),
         store=SqliteOfferStore(database_path),
+        memory=_offer_memory(
+            base_url=settings.base_url, memory_data_path=memory_data_path
+        ),
         today=date.today,
     )
 
 
-def build_mark_offer(*, database_path: Path = DATABASE_PATH) -> MarkOffer:
+def build_mark_offer(
+    *,
+    database_path: Path = DATABASE_PATH,
+    memory_data_path: Path = MEMORY_DATA_PATH,
+    environ: Mapping[str, str] = os.environ,
+) -> MarkOffer:
     """Crea el caso de uso que marca una oferta guardada."""
-    return MarkOffer(store=SqliteOfferStore(database_path))
+    settings = read_ollama_settings(environ)
+    return MarkOffer(
+        store=SqliteOfferStore(database_path),
+        memory=_offer_memory(
+            base_url=settings.base_url, memory_data_path=memory_data_path
+        ),
+    )
 
 
-def build_unmark_offer(*, database_path: Path = DATABASE_PATH) -> UnmarkOffer:
+def build_unmark_offer(
+    *,
+    database_path: Path = DATABASE_PATH,
+    memory_data_path: Path = MEMORY_DATA_PATH,
+    environ: Mapping[str, str] = os.environ,
+) -> UnmarkOffer:
     """Crea el caso de uso que quita la marca a una oferta guardada."""
-    return UnmarkOffer(store=SqliteOfferStore(database_path))
+    settings = read_ollama_settings(environ)
+    return UnmarkOffer(
+        store=SqliteOfferStore(database_path),
+        memory=_offer_memory(
+            base_url=settings.base_url, memory_data_path=memory_data_path
+        ),
+    )
 
 
 def build_log_in_to_linkedin(
@@ -143,6 +180,7 @@ def build_read_and_select_linkedin_offers(
     database_path: Path = DATABASE_PATH,
     activity_log_path: Path = ACTIVITY_LOG_PATH,
     chrome_profile_path: Path = CHROME_PROFILE_PATH,
+    memory_data_path: Path = MEMORY_DATA_PATH,
     environ: Mapping[str, str] = os.environ,
 ) -> ReadAndSelectLinkedInOffers:
     """Crea el caso de uso que lee ofertas de LinkedIn y las selecciona y puntúa.
@@ -154,6 +192,9 @@ def build_read_and_select_linkedin_offers(
     criteria = YamlCriteriaSource(criteria_path)
     store = SqliteOfferStore(database_path)
     settings = read_ollama_settings(environ)
+    memory = _offer_memory(
+        base_url=settings.base_url, memory_data_path=memory_data_path
+    )
 
     def select_offers(offers: OfferSource) -> SelectAndScoreOffers:
         return SelectAndScoreOffers(
@@ -162,6 +203,7 @@ def build_read_and_select_linkedin_offers(
             offers=offers,
             scorer=OllamaOfferScorer(model=settings.model, base_url=settings.base_url),
             store=store,
+            memory=memory,
             today=date.today,
         )
 

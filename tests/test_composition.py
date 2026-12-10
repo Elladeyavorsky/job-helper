@@ -2,6 +2,7 @@
 
 import inspect
 import os
+import socket
 from collections.abc import Callable
 from pathlib import Path
 from typing import ClassVar
@@ -18,12 +19,67 @@ from job_helper.application import (
     ScoredOffers,
     SelectedAndScoredOffers,
 )
-from job_helper.domain import AspectScore, Offer, OfferCard, RubricAspect
+from job_helper.domain import (
+    AspectScore,
+    MarkedOffer,
+    Offer,
+    OfferCard,
+    OfferMark,
+    RubricAspect,
+    SimilarOffer,
+)
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 PROFILE_EXAMPLE = REPOSITORY_ROOT / "profile.example.md"
 CRITERIA_EXAMPLE = REPOSITORY_ROOT / "criteria.example.yaml"
 OFFERS_EXAMPLE = REPOSITORY_ROOT / "offers.example.yaml"
+REAL_OFFER_MEMORY = composition.Mem0OfferMemory
+
+
+class FakeOfferMemory:
+    """Memoria en RAM que sustituye a `Mem0OfferMemory`: sin Qdrant ni Ollama.
+
+    `entries` y `created` los reinicia `_offline` en cada test.
+    """
+
+    entries: ClassVar[dict[str, MarkedOffer]] = {}
+    created: ClassVar[list[dict[str, object]]] = []
+
+    def __init__(
+        self, *, qdrant_url: str, ollama_base_url: str, data_dir: Path
+    ) -> None:
+        FakeOfferMemory.created.append(
+            {
+                "qdrant_url": qdrant_url,
+                "ollama_base_url": ollama_base_url,
+                "data_dir": data_dir,
+            }
+        )
+
+    def remembered_marks(self) -> dict[str, OfferMark]:
+        return {key: offer.mark for key, offer in FakeOfferMemory.entries.items()}
+
+    def remember(self, offer: MarkedOffer) -> None:
+        FakeOfferMemory.entries[offer.offer_id] = offer
+
+    def forget(self, offer_id: str) -> None:
+        FakeOfferMemory.entries.pop(offer_id, None)
+
+    def find_similar(self, offer: Offer, *, limit: int) -> tuple[SimilarOffer, ...]:
+        return ()
+
+
+@pytest.fixture(autouse=True)
+def _offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ningún test conecta: la memoria es un doble y cualquier socket falla."""
+
+    def no_connection(self: socket.socket, address: object) -> None:
+        raise AssertionError("el test intentó conectar con la red")
+
+    monkeypatch.setattr(socket.socket, "connect", no_connection)
+    monkeypatch.setattr(composition, "Mem0OfferMemory", FakeOfferMemory)
+    monkeypatch.setattr(FakeOfferMemory, "entries", {})
+    monkeypatch.setattr(FakeOfferMemory, "created", [])
 
 
 def test_check_loads_example_templates() -> None:
@@ -217,9 +273,14 @@ def test_select_and_score_offers_without_offers(
         environ={"OLLAMA_MODEL": "otro", "OLLAMA_BASE_URL": "http://127.0.0.1:9999"},
     ).execute()
 
-    assert result == SelectedAndScoredOffers(
-        best=(), left_out=(), rejected=(), unscored=()
+    # La memoria no depende del contenido: solo se comprueban los grupos.
+    assert (result.best, result.left_out, result.rejected, result.unscored) == (
+        (),
+        (),
+        (),
+        (),
     )
+    assert type(result) is SelectedAndScoredOffers
     assert not (tmp_path / "data").exists()
 
 
@@ -542,3 +603,132 @@ def test_read_and_select_linkedin_offers_checks_profile_before_chrome(
     assert caught.value.code == "profile.not_found"
     assert calls == []
     assert not activity_log.exists()
+
+
+def test_memory_constants() -> None:
+    # RF-02 y RNF-03
+    assert composition.QDRANT_URL == "http://127.0.0.1:6334"
+    assert composition.MEMORY_DATA_PATH == REPOSITORY_ROOT / "data" / "mem0"
+
+
+def test_memory_defaults() -> None:
+    # RF-02 y RNF-03
+    builders = (
+        composition.build_select_and_score_offers,
+        composition.build_mark_offer,
+        composition.build_unmark_offer,
+        composition.build_read_and_select_linkedin_offers,
+    )
+    for build in builders:
+        parameters = inspect.signature(build).parameters
+        assert parameters["memory_data_path"].default == composition.MEMORY_DATA_PATH
+
+    for build in (composition.build_mark_offer, composition.build_unmark_offer):
+        assert inspect.signature(build).parameters["environ"].default is os.environ
+
+
+@pytest.mark.parametrize(
+    "build", [composition.build_mark_offer, composition.build_unmark_offer]
+)
+@pytest.mark.parametrize(
+    ("environ", "base_url"),
+    [
+        ({}, "http://localhost:11434"),
+        ({"OLLAMA_BASE_URL": " http://127.0.0.1:9999\n"}, "http://127.0.0.1:9999"),
+    ],
+)
+def test_mark_builders_read_ollama_url(
+    tmp_path: Path, build: Callable[..., object], environ: dict[str, str], base_url: str
+) -> None:
+    # RF-03 y RF-04
+    build(database_path=tmp_path / "offers.sqlite3", environ=environ)
+
+    assert FakeOfferMemory.created == [
+        {
+            "qdrant_url": composition.QDRANT_URL,
+            "ollama_base_url": base_url,
+            "data_dir": composition.MEMORY_DATA_PATH,
+        }
+    ]
+
+
+def test_memory_builders_pass_local_qdrant_and_data_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # RF-02, RNF-03 y RNF-05
+    RecordingChromeSession.created = []
+    RecordingChromeOfferBoard.created = []
+    monkeypatch.setattr(composition, "ChromeLinkedInSession", RecordingChromeSession)
+    monkeypatch.setattr(composition, "ChromeOfferBoard", RecordingChromeOfferBoard)
+    environ = {"OLLAMA_BASE_URL": "http://127.0.0.1:9999"}
+    database = tmp_path / "offers.sqlite3"
+
+    composition.build_select_and_score_offers(
+        profile_path=PROFILE_EXAMPLE,
+        criteria_path=CRITERIA_EXAMPLE,
+        offers_path=OFFERS_EXAMPLE,
+        database_path=database,
+        environ=environ,
+    )
+    composition.build_mark_offer(database_path=database, environ=environ)
+    composition.build_unmark_offer(database_path=database, environ=environ)
+    composition.build_read_and_select_linkedin_offers(
+        profile_path=PROFILE_EXAMPLE,
+        criteria_path=CRITERIA_EXAMPLE,
+        database_path=database,
+        activity_log_path=tmp_path / "linkedin_activity.log",
+        chrome_profile_path=tmp_path / "chrome-profile",
+        environ=environ,
+    )
+
+    expected = {
+        "qdrant_url": "http://127.0.0.1:6334",
+        "ollama_base_url": "http://127.0.0.1:9999",
+        "data_dir": REPOSITORY_ROOT / "data" / "mem0",
+    }
+    assert FakeOfferMemory.created == [expected] * 4
+
+
+def test_builders_do_not_connect_to_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # RNF-04: construir los casos de uso no abre la memoria ni llama a Qdrant.
+    RecordingChromeSession.created = []
+    RecordingChromeOfferBoard.created = []
+    monkeypatch.setattr(composition, "Mem0OfferMemory", REAL_OFFER_MEMORY)
+    monkeypatch.setattr(composition, "ChromeLinkedInSession", RecordingChromeSession)
+    monkeypatch.setattr(composition, "ChromeOfferBoard", RecordingChromeOfferBoard)
+
+    def open_memory(self: object) -> None:
+        raise AssertionError("construir el caso de uso no debe abrir la memoria")
+
+    monkeypatch.setattr(REAL_OFFER_MEMORY, "_create_memory", open_memory)
+    data = tmp_path / "data"
+    memory_path = data / "mem0"
+    database = data / "offers.sqlite3"
+
+    composition.build_select_and_score_offers(
+        profile_path=PROFILE_EXAMPLE,
+        criteria_path=CRITERIA_EXAMPLE,
+        offers_path=OFFERS_EXAMPLE,
+        database_path=database,
+        memory_data_path=memory_path,
+        environ={},
+    )
+    composition.build_mark_offer(
+        database_path=database, memory_data_path=memory_path, environ={}
+    )
+    composition.build_unmark_offer(
+        database_path=database, memory_data_path=memory_path, environ={}
+    )
+    composition.build_read_and_select_linkedin_offers(
+        profile_path=PROFILE_EXAMPLE,
+        criteria_path=CRITERIA_EXAMPLE,
+        database_path=database,
+        activity_log_path=data / "linkedin_activity.log",
+        chrome_profile_path=tmp_path / "chrome-profile",
+        memory_data_path=memory_path,
+        environ={},
+    )
+
+    assert not data.exists()

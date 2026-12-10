@@ -4,7 +4,15 @@ from collections.abc import Sequence
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
-from job_helper.domain import Criteria, Offer, Preferences, Profile, RubricAspect
+from job_helper.domain import (
+    Criteria,
+    Offer,
+    OfferMark,
+    Preferences,
+    Profile,
+    RubricAspect,
+    SimilarOffer,
+)
 
 _ASPECT_MEANINGS = {
     RubricAspect.ROLE_FIT: (
@@ -27,10 +35,24 @@ _ASPECT_MEANINGS = {
 }
 
 
+# Cómo se nombra cada marca ante el modelo.
+_MARK_LABELS = {
+    OfferMark.APPLIED: "applied (la persona se postuló)",
+    OfferMark.NOT_INTERESTED: "not_interested (a la persona no le interesó)",
+}
+
+
 def build_scoring_messages(
-    *, offer: Offer, profile: Profile, criteria: Criteria
+    *,
+    offer: Offer,
+    profile: Profile,
+    criteria: Criteria,
+    similar: Sequence[SimilarOffer] = (),
 ) -> list[BaseMessage]:
-    """Mensajes de sistema y de usuario; sin los pesos ni el umbral."""
+    """Mensajes de sistema y de usuario; sin los pesos ni el umbral.
+
+    Sin ofertas parecidas, los mensajes son los de siempre.
+    """
     # Cada rol una vez, en el orden de su primera aparición.
     roles = tuple(
         dict.fromkeys(role for search in criteria.searches for role in search.roles)
@@ -43,6 +65,7 @@ def build_scoring_messages(
                     _profile_text(profile),
                     _preferences_text(criteria.preferences, roles),
                     _guidance_text(criteria),
+                    *((_similar_text(similar),) if similar else ()),
                     _offer_text(offer),
                 )
             )
@@ -119,6 +142,20 @@ def _guidance_text(criteria: Criteria) -> str:
         else ""
     )
     return f"# Reglas\n\n{missing_data}{nuances}"
+
+
+def _similar_text(similar: Sequence[SimilarOffer]) -> str:
+    # Solo marca, título y empresa: la descripción no llega al modelo.
+    body = "\n".join(
+        f"- {_MARK_LABELS[item.mark]}: {item.title}, {item.company}" for item in similar
+    )
+    return (
+        "# Ofertas parecidas que la persona ya marcó\n\n"
+        "De más a menos parecida. Una oferta parecida a una marcada como "
+        "applied sube la nota; una parecida a una marcada como not_interested "
+        "la baja.\n\n"
+        f"{body}"
+    )
 
 
 def _offer_text(offer: Offer) -> str:

@@ -12,6 +12,7 @@ from job_helper.application import (
     LinkedInSelection,
     LinkedInSession,
     OfferBoard,
+    OfferMemory,
     OfferScorer,
     OfferStore,
     ProfileSource,
@@ -26,6 +27,7 @@ from job_helper.domain import (
     Criteria,
     Exclusions,
     Limits,
+    MarkedOffer,
     Modality,
     ModelGuidance,
     Offer,
@@ -39,6 +41,7 @@ from job_helper.domain import (
     ScoringRules,
     Search,
     SearchQuery,
+    SimilarOffer,
     StopReason,
     TrackedOffer,
     domain_error,
@@ -221,6 +224,22 @@ class FakeOfferStore(OfferStore):
         raise AssertionError("la selección no cambia marcas")
 
 
+class FakeOfferMemory(OfferMemory):
+    """Memoria vacía: no recuerda nada y no encuentra parecidas."""
+
+    def remembered_marks(self) -> dict[str, OfferMark]:
+        return {}
+
+    def remember(self, offer: MarkedOffer) -> None:
+        pass
+
+    def forget(self, offer_id: str) -> None:
+        pass
+
+    def find_similar(self, offer: Offer, *, limit: int) -> tuple[SimilarOffer, ...]:
+        return ()
+
+
 class FixedScorer(OfferScorer):
     """Puntúa todas las ofertas igual y anota en qué orden llegan."""
 
@@ -230,7 +249,12 @@ class FixedScorer(OfferScorer):
         self.scored: list[str] = []
 
     def score_aspects(
-        self, *, offer: Offer, profile: Profile, criteria: Criteria
+        self,
+        *,
+        offer: Offer,
+        profile: Profile,
+        criteria: Criteria,
+        similar: Sequence[SimilarOffer] = (),
     ) -> tuple[AspectScore, ...]:
         self.scored.append(offer.offer_id)
         return tuple(
@@ -264,6 +288,7 @@ def _use_case(
             offers=offers,
             scorer=scorer,
             store=store,
+            memory=FakeOfferMemory(),
             today=lambda: TODAY,
         )
 
@@ -384,7 +409,11 @@ def test_empty_reading_selects_nothing() -> None:
     ).execute()
 
     assert result.selection == SelectedAndScoredOffers(
-        best=(), left_out=(), rejected=(), unscored=()
+        best=(),
+        left_out=(),
+        rejected=(),
+        unscored=(),
+        memory_available=True,
     )
     assert scorer.scored == []
     assert result.searches == 1

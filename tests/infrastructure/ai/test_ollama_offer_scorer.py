@@ -31,6 +31,7 @@ from job_helper.domain import (
     Modality,
     ModelGuidance,
     Offer,
+    OfferMark,
     Preferences,
     Profile,
     Rubric,
@@ -38,6 +39,7 @@ from job_helper.domain import (
     SalaryPreference,
     ScoringRules,
     Search,
+    SimilarOffer,
 )
 from job_helper.infrastructure.ai import OllamaOfferScorer
 from job_helper.infrastructure.ai.ollama_offer_scorer import create_chat_model
@@ -162,6 +164,16 @@ class TracingProbeChatModel(FakeListChatModel):
         return super()._call(*args, **kwargs)
 
 
+class RecordingChatModel(FakeListChatModel):
+    """Guarda los mensajes que recibe antes de responder."""
+
+    seen: list[Any]
+
+    def _call(self, messages: Any, *args: Any, **kwargs: Any) -> str:
+        self.seen.append(messages)
+        return super()._call(messages, *args, **kwargs)
+
+
 @pytest.fixture
 def transport(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[httpx.Request]]:
     """Sustituye la red por `respond` y devuelve las peticiones recibidas."""
@@ -190,6 +202,28 @@ def test_valid_answer() -> None:
     assert aspects == tuple(
         AspectScore(aspect=aspect, score=index * 20, reason=f"motivo de {aspect.value}")
         for index, aspect in enumerate(RubricAspect)
+    )
+
+
+def test_similar_offers_reach_the_model() -> None:
+    # Escenario 4 y RF-03: el modelo recibe el título de la oferta parecida.
+    chat_model = RecordingChatModel(responses=[json.dumps(_answer())], seen=[])
+    similar = (
+        SimilarOffer(
+            offer_id="parecida-1",
+            mark=OfferMark.APPLIED,
+            title="parecida-titulo",
+            company="parecida-empresa",
+        ),
+    )
+
+    _scorer(chat_model).score_aspects(
+        offer=OFFER, profile=PROFILE, criteria=CRITERIA, similar=similar
+    )
+
+    assert chat_model.seen
+    assert any(
+        "parecida-titulo" in str(message.content) for message in chat_model.seen[0]
     )
 
 

@@ -1,5 +1,6 @@
 """Seguimiento de ofertas entre ejecuciones."""
 
+import hashlib
 from dataclasses import fields, replace
 from datetime import date
 
@@ -24,6 +25,7 @@ from job_helper.domain import (
     ScoringRules,
     Search,
     Sighting,
+    SimilarOffer,
     StoredScore,
     TrackedOffer,
     find_by_offer_id,
@@ -333,6 +335,42 @@ def test_fingerprint_changes_with_each_input(changes: dict) -> None:
     assert _fingerprint(**changes) != _fingerprint()
 
 
+def _similar(offer_id: str, mark: OfferMark = OfferMark.APPLIED) -> SimilarOffer:
+    return SimilarOffer(offer_id=offer_id, mark=mark, title="Puesto", company="Otra")
+
+
+def test_fingerprint_without_similar_is_unchanged() -> None:
+    # Escenario 8
+    decided = (_offer(), PROFILE, CRITERIA, "modelo")
+    previous = hashlib.sha256(repr(decided).encode()).hexdigest()
+
+    assert _fingerprint() == previous
+    assert _fingerprint(similar=()) == previous
+
+
+def test_fingerprint_ignores_similar_order() -> None:
+    # Escenario 8
+    first, second = _similar("x"), _similar("y", OfferMark.NOT_INTERESTED)
+
+    assert _fingerprint(similar=(first, second)) == _fingerprint(
+        similar=(second, first)
+    )
+
+
+@pytest.mark.parametrize(
+    "similar",
+    [
+        (_similar("x"),),
+        (_similar("x", OfferMark.NOT_INTERESTED),),
+        (_similar("x"), _similar("y")),
+    ],
+    ids=["one", "other_mark", "two"],
+)
+def test_fingerprint_changes_with_similar(similar: tuple[SimilarOffer, ...]) -> None:
+    # Escenario 7
+    assert _fingerprint(similar=similar) != _fingerprint()
+
+
 def test_every_offer_field_is_covered_by_the_fingerprint_test() -> None:
     assert set(OFFER_CHANGES) == {field.name for field in fields(Offer)}
 
@@ -379,6 +417,7 @@ def test_record_new_offer() -> None:
         first_seen=TODAY,
         last_seen=TODAY,
         score=_score(),
+        description=offer.description,
     )
 
 
@@ -408,6 +447,7 @@ def test_record_known_offer(score: StoredScore | None, expected: StoredScore) ->
         first_seen=BEFORE,
         last_seen=TODAY,
         score=expected,
+        description=offer.description,
     )
 
 

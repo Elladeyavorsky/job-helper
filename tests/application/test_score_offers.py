@@ -1,5 +1,6 @@
 """Caso de uso ScoreOffers con fuentes y puntuador en memoria."""
 
+from collections.abc import Sequence
 from dataclasses import FrozenInstanceError, asdict
 
 import pytest
@@ -31,6 +32,7 @@ from job_helper.domain import (
     SalaryPreference,
     ScoringRules,
     Search,
+    SimilarOffer,
     domain_error,
 )
 
@@ -185,7 +187,12 @@ class FakeScorer(OfferScorer):
         self.requests: list[tuple[Offer, Profile, Criteria]] = []
 
     def score_aspects(
-        self, *, offer: Offer, profile: Profile, criteria: Criteria
+        self,
+        *,
+        offer: Offer,
+        profile: Profile,
+        criteria: Criteria,
+        similar: Sequence[SimilarOffer] = (),
     ) -> tuple[AspectScore, ...]:
         self._calls.append(f"score {offer.offer_id}")
         self.requests.append((offer, profile, criteria))

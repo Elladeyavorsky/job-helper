@@ -64,6 +64,12 @@ _CATALOG = {
     "activity": ("malformed", "invalid"),
     "linkedin": ("captcha", "verification", "session"),
     "browser": ("in_use",),
+    "memory": ("unreachable",),
+}
+
+# Códigos cuyo mensaje no es el de su razón.
+_MESSAGES = {
+    "memory.unreachable": "la memoria de ofertas no responde",
 }
 
 
@@ -105,6 +111,7 @@ def domain_error(
         raise ValueError(f"Código fuera del catálogo: {label}.{reason}")
     kind, description = _REASONS[reason]
     code = f"{label}.{reason}"
+    description = _MESSAGES.get(code, description)
     location = [source] if source else []
     if field:
         location.append(f"campo «{field}»")

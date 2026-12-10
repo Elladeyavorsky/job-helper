@@ -1,15 +1,28 @@
 """Caso de uso: marcar una oferta guardada."""
 
+from job_helper.application.offer_memory import MEMORY_UNREACHABLE, OfferMemory
 from job_helper.application.offer_store import OfferStore
 from job_helper.application.offer_summaries import OfferMarkSummary, summarize_mark
-from job_helper.domain import OfferMark, fail, find_by_offer_id
+from job_helper.domain import (
+    DomainError,
+    OfferMark,
+    TrackedOffer,
+    fail,
+    find_by_offer_id,
+    marked_offer,
+)
 
 
 class MarkOffer:
-    """Pone o cambia la marca; la comprueba antes de leer las guardadas."""
+    """Pone o cambia la marca; la comprueba antes de leer las guardadas.
 
-    def __init__(self, *, store: OfferStore) -> None:
+    Guarda la marca y después deja la oferta en la memoria con ella. Si la
+    memoria no responde, la marca queda guardada igual.
+    """
+
+    def __init__(self, *, store: OfferStore, memory: OfferMemory) -> None:
         self._store = store
+        self._memory = memory
 
     def execute(self, *, offer_id: str, mark: str) -> OfferMarkSummary:
         try:
@@ -20,4 +33,17 @@ class MarkOffer:
         if tracked is None:
             fail("mark", "unknown", field="offer_id")
         self._store.save_offer_mark(tracked.key, offer_mark)
-        return summarize_mark(tracked.with_mark(offer_mark))
+        marked = tracked.with_mark(offer_mark)
+        return summarize_mark(marked, memory_updated=self._remember(marked))
+
+    def _remember(self, tracked: TrackedOffer) -> bool:
+        offer = marked_offer(tracked)
+        if offer is None:
+            return True
+        try:
+            self._memory.remember(offer)
+        except DomainError as error:
+            if error.code != MEMORY_UNREACHABLE:
+                raise
+            return False
+        return True

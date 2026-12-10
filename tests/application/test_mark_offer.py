@@ -1,4 +1,7 @@
-"""Casos de uso MarkOffer y UnmarkOffer con un almacén en memoria."""
+"""Casos de uso MarkOffer y UnmarkOffer con un almacén y una memoria en memoria.
+
+Las pruebas de quitar la marca también están aquí: comparten almacén y memoria.
+"""
 
 from collections.abc import Sequence
 from dataclasses import FrozenInstanceError, replace
@@ -10,15 +13,19 @@ from job_helper.application import (
     DomainError,
     MarkOffer,
     OfferMarkSummary,
+    OfferMemory,
     OfferStore,
     UnmarkOffer,
 )
 from job_helper.domain import (
     AspectScore,
+    MarkedOffer,
+    Offer,
     OfferIdentity,
     OfferMark,
     OfferStatus,
     RubricAspect,
+    SimilarOffer,
     StoredScore,
     TrackedOffer,
     domain_error,
@@ -41,6 +48,7 @@ def _tracked(
         "mark": mark,
         "first_seen": date(2026, 1, 10),
         "last_seen": date(2026, 2, 20),
+        "description": "descripción",
         "score": StoredScore(
             aspects=(
                 AspectScore(aspect=RubricAspect.ROLE_FIT, score=80, reason="motivo"),
@@ -50,6 +58,18 @@ def _tracked(
         ),
     }
     return TrackedOffer(**data | changes)
+
+
+def _entry(offer_id: str, mark: OfferMark) -> MarkedOffer:
+    """La oferta que la memoria guarda para `_tracked(1, offer_id)`."""
+    return MarkedOffer(
+        offer_id=offer_id,
+        title="Puesto 1",
+        company="Empresa 1",
+        location=None,
+        description="descripción",
+        mark=mark,
+    )
 
 
 class FakeStore(OfferStore):
@@ -81,21 +101,65 @@ class FakeStore(OfferStore):
         )
 
 
-def _mark(store: FakeStore, offer_id: str) -> OfferMarkSummary:
-    return MarkOffer(store=store).execute(offer_id=offer_id, mark="applied")
+class FakeOfferMemory(OfferMemory):
+    """Memoria en un diccionario; con `error`, cada operación lanza ese error."""
+
+    def __init__(
+        self,
+        *,
+        error: DomainError | None = None,
+        entries: Sequence[MarkedOffer] = (),
+    ) -> None:
+        self._error = error
+        self.entries: dict[str, MarkedOffer] = {item.offer_id: item for item in entries}
+        self.calls: list[str] = []
+
+    def _touch(self, call: str) -> None:
+        self.calls.append(call)
+        if self._error:
+            raise self._error
+
+    def remembered_marks(self) -> dict[str, OfferMark]:
+        self._touch("marks")
+        return {offer_id: item.mark for offer_id, item in self.entries.items()}
+
+    def remember(self, offer: MarkedOffer) -> None:
+        self._touch(f"remember {offer.offer_id}")
+        self.entries[offer.offer_id] = offer
+
+    def forget(self, offer_id: str) -> None:
+        self._touch(f"forget {offer_id}")
+        self.entries.pop(offer_id, None)
+
+    def find_similar(self, offer: Offer, *, limit: int) -> tuple[SimilarOffer, ...]:
+        self._touch("similar")
+        return ()
 
 
-def _unmark(store: FakeStore, offer_id: str) -> OfferMarkSummary:
-    return UnmarkOffer(store=store).execute(offer_id=offer_id)
+def _mark(
+    store: FakeStore, offer_id: str, memory: FakeOfferMemory | None = None
+) -> OfferMarkSummary:
+    memory = FakeOfferMemory() if memory is None else memory
+    return MarkOffer(store=store, memory=memory).execute(
+        offer_id=offer_id, mark="applied"
+    )
 
 
-def _summary(mark: str | None) -> OfferMarkSummary:
+def _unmark(
+    store: FakeStore, offer_id: str, memory: FakeOfferMemory | None = None
+) -> OfferMarkSummary:
+    memory = FakeOfferMemory() if memory is None else memory
+    return UnmarkOffer(store=store, memory=memory).execute(offer_id=offer_id)
+
+
+def _summary(mark: str | None, *, memory_updated: bool = True) -> OfferMarkSummary:
     return OfferMarkSummary(
         offer_id="a",
         url="https://example.com/1",
         title="Puesto 1",
         company="Empresa 1",
         mark=mark,
+        memory_updated=memory_updated,
     )
 
 
@@ -104,7 +168,9 @@ def test_marks_offer(mark: str) -> None:
     target, other = _tracked(1, "a"), _tracked(2, "b")
     store = FakeStore(target, other)
 
-    summary = MarkOffer(store=store).execute(offer_id="a", mark=mark)
+    summary = MarkOffer(store=store, memory=FakeOfferMemory()).execute(
+        offer_id="a", mark=mark
+    )
 
     assert summary == _summary(mark)
     assert type(summary.mark) is str
@@ -123,10 +189,59 @@ def test_marking_again_replaces_mark() -> None:
     target = _tracked(1, "a", OfferMark.APPLIED, status=OfferStatus.REJECTED)
     store = FakeStore(target)
 
-    summary = MarkOffer(store=store).execute(offer_id="a", mark="not_interested")
+    summary = MarkOffer(store=store, memory=FakeOfferMemory()).execute(
+        offer_id="a", mark="not_interested"
+    )
 
     assert summary == _summary("not_interested")
     assert store.offers == (replace(target, mark=OfferMark.NOT_INTERESTED),)
+
+
+def test_mark_remembers_offer() -> None:
+    # Escenario 1
+    store = FakeStore(_tracked(1, "a"))
+    memory = FakeOfferMemory()
+
+    summary = _mark(store, "a", memory)
+
+    assert summary.memory_updated is True
+    assert memory.entries == {"a": _entry("a", OfferMark.APPLIED)}
+
+
+def test_mark_change_replaces_entry() -> None:
+    # Escenario 2
+    store = FakeStore(_tracked(1, "a", OfferMark.APPLIED))
+    memory = FakeOfferMemory(entries=[_entry("a", OfferMark.APPLIED)])
+
+    summary = MarkOffer(store=store, memory=memory).execute(
+        offer_id="a", mark="not_interested"
+    )
+
+    assert summary.memory_updated is True
+    assert memory.entries == {"a": _entry("a", OfferMark.NOT_INTERESTED)}
+    assert memory.calls == ["remember a"]
+
+
+def test_mark_saved_when_memory_unreachable() -> None:
+    # Escenario 10
+    store = FakeStore(_tracked(1, "a"))
+    memory = FakeOfferMemory(error=domain_error("memory", "unreachable"))
+
+    summary = _mark(store, "a", memory)
+
+    assert summary.memory_updated is False
+    assert store.mark_saves == [(1, OfferMark.APPLIED)]
+
+
+def test_mark_other_memory_error_is_raised() -> None:
+    # CB-07: solo la memoria que no responde se traduce; el resto sube.
+    error = domain_error("store", "malformed")
+    store = FakeStore(_tracked(1, "a"))
+
+    with pytest.raises(DomainError) as raised:
+        _mark(store, "a", FakeOfferMemory(error=error))
+
+    assert raised.value is error
 
 
 @pytest.mark.parametrize(
@@ -143,19 +258,57 @@ def test_unmarks_offer(mark: OfferMark | None) -> None:
     assert store.saves == []
 
 
+def test_unmark_forgets_offer() -> None:
+    # Escenario 3
+    store = FakeStore(_tracked(1, "a", OfferMark.APPLIED))
+    memory = FakeOfferMemory(entries=[_entry("a", OfferMark.APPLIED)])
+
+    summary = _unmark(store, "a", memory)
+
+    assert summary.memory_updated is True
+    assert "a" not in memory.entries
+    assert memory.calls == ["forget a"]
+
+
+def test_unmark_without_mark_does_not_call_memory() -> None:
+    store = FakeStore(_tracked(1, "a"))
+    memory = FakeOfferMemory()
+
+    summary = _unmark(store, "a", memory)
+
+    assert summary.memory_updated is True
+    assert memory.calls == []
+
+
+def test_unmark_saved_when_memory_unreachable() -> None:
+    # Escenario 10
+    store = FakeStore(_tracked(1, "a", OfferMark.APPLIED))
+    memory = FakeOfferMemory(
+        error=domain_error("memory", "unreachable"),
+        entries=[_entry("a", OfferMark.APPLIED)],
+    )
+
+    summary = _unmark(store, "a", memory)
+
+    assert summary.memory_updated is False
+    assert store.mark_saves == [(1, None)]
+
+
 @pytest.mark.parametrize("change", [_mark, _unmark], ids=["mark", "unmark"])
 @pytest.mark.parametrize("offer_id", ["otra-oferta", ""], ids=["unknown", "empty"])
 def test_unknown_offer_id(change, offer_id: str) -> None:
     store = FakeStore(_tracked(1, "a"))
+    memory = FakeOfferMemory()
 
     with pytest.raises(DomainError) as raised:
-        change(store, offer_id)
+        change(store, offer_id, memory)
 
     assert raised.value.code == "mark.unknown"
     assert raised.value.field == "offer_id"
     assert "otra-oferta" not in str(raised.value)
     assert store.saves == []
     assert store.mark_saves == []
+    assert memory.calls == []
 
 
 @pytest.mark.parametrize("mark", ["descartada", "", "Applied"])
@@ -163,7 +316,9 @@ def test_invalid_mark(mark: str) -> None:
     store = FakeStore(_tracked(1, "a"))
 
     with pytest.raises(DomainError) as raised:
-        MarkOffer(store=store).execute(offer_id="a", mark=mark)
+        MarkOffer(store=store, memory=FakeOfferMemory()).execute(
+            offer_id="a", mark=mark
+        )
 
     assert raised.value.code == "mark.invalid"
     assert raised.value.field == "mark"

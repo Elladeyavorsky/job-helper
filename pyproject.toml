@@ -10,11 +10,13 @@ dependencies = [
     "langchain-core>=1.9.2",
     "langchain-ollama>=1.2.0",
     "langsmith>=0.16.9",
+    "mem0ai>=2.2.1",
     "ollama>=0.6.5",
     "playwright>=1.65.2",
     "pydantic>=2.14.4",
     "python-dotenv>=1.2.4",
     "pyyaml>=6.0.4",
+    "qdrant-client>=1.20.0",
 ]
 
 [build-system]
@@ -49,6 +51,7 @@ type = "independence"
 modules = [
     "job_helper.infrastructure.browser",
     "job_helper.infrastructure.ai",
+    "job_helper.infrastructure.memory",
     "job_helper.infrastructure.storage",
 ]
 
@@ -72,6 +75,21 @@ ignore_imports = [
     "job_helper.infrastructure.ai.** -> langchain_ollama",
     "job_helper.infrastructure.ai.** -> langgraph",
     "job_helper.infrastructure.ai.** -> ollama",
+    "job_helper.infrastructure.memory -> ollama",
+    "job_helper.infrastructure.memory.** -> ollama",
+]
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+name = "Mem0 y el cliente de Qdrant solo en infrastructure.memory"
+type = "forbidden"
+source_modules = ["job_helper"]
+forbidden_modules = ["mem0", "qdrant_client"]
+ignore_imports = [
+    "job_helper.infrastructure.memory -> mem0",
+    "job_helper.infrastructure.memory -> qdrant_client",
+    "job_helper.infrastructure.memory.** -> mem0",
+    "job_helper.infrastructure.memory.** -> qdrant_client",
 ]
 unmatched_ignore_imports_alerting = "none"
 
