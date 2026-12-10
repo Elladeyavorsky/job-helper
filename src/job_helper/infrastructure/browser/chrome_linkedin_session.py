@@ -11,6 +11,7 @@ from job_helper.domain import fail
 from job_helper.infrastructure.browser.chrome_profile import (
     is_login_page,
     open_chrome_context,
+    run_outside_event_loop,
 )
 from job_helper.infrastructure.browser.linkedin_selectors import LINKEDIN_HOST
 
@@ -31,6 +32,12 @@ class ChromeLinkedInSession(LinkedInSession):
         self._playwright_factory = playwright_factory
 
     def log_in(self) -> None:
+        run_outside_event_loop(self._log_in)
+
+    def check(self) -> None:
+        run_outside_event_loop(self._check)
+
+    def _log_in(self) -> None:
         with open_chrome_context(
             self._profile_path, self._playwright_factory
         ) as context:
@@ -38,7 +45,7 @@ class ChromeLinkedInSession(LinkedInSession):
             page.goto(_LOGIN_URL)
             context.wait_for_event("close", timeout=0)
 
-    def check(self) -> None:
+    def _check(self) -> None:
         with open_chrome_context(
             self._profile_path, self._playwright_factory
         ) as context:

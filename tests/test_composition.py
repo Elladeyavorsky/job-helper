@@ -494,3 +494,51 @@ def test_read_and_select_linkedin_offers_builder_does_not_touch_disk(
     assert list(empty.iterdir()) == []
     assert RecordingChromeSession.created == [empty / "chrome-profile"]
     assert RecordingChromeOfferBoard.created == [empty / "chrome-profile"]
+
+
+def test_read_and_select_linkedin_offers_checks_profile_before_chrome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Escenario 5
+    calls: list[str] = []
+
+    class SilentChromeSession:
+        def __init__(self, profile_path: Path) -> None:
+            pass
+
+        def log_in(self) -> None:
+            raise AssertionError("la lectura no inicia sesión")
+
+        def check(self) -> None:
+            calls.append("check")
+
+    class SilentChromeOfferBoard:
+        def __init__(self, profile_path: Path) -> None:
+            pass
+
+        def search(self, query: object) -> tuple[OfferCard, ...]:
+            calls.append("search")
+            return ()
+
+        def open_offer(self, url: str) -> Offer:
+            calls.append("open")
+            raise AssertionError("no debe abrirse ninguna oferta")
+
+    monkeypatch.setattr(composition, "ChromeLinkedInSession", SilentChromeSession)
+    monkeypatch.setattr(composition, "ChromeOfferBoard", SilentChromeOfferBoard)
+    activity_log = tmp_path / "data" / "linkedin_activity.log"
+    use_case = composition.build_read_and_select_linkedin_offers(
+        profile_path=tmp_path / "profile.md",
+        criteria_path=CRITERIA_EXAMPLE,
+        database_path=tmp_path / "data" / "offers.sqlite3",
+        activity_log_path=activity_log,
+        chrome_profile_path=tmp_path / "chrome-profile",
+        environ={},
+    )
+
+    with pytest.raises(DomainError) as caught:
+        use_case.execute()
+
+    assert caught.value.code == "profile.not_found"
+    assert calls == []
+    assert not activity_log.exists()

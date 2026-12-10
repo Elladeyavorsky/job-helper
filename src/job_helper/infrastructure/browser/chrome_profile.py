@@ -1,7 +1,9 @@
 """Apertura de Chrome con el perfil persistente y reconocimiento de la página de login."""
 
+import asyncio
 import os
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -17,6 +19,26 @@ from job_helper.infrastructure.browser.linkedin_selectors import (
 
 # Entrada que Chrome deja en el perfil mientras una instancia lo usa.
 PROFILE_LOCK_NAME = "SingletonLock"
+
+
+def run_outside_event_loop[T](work: Callable[[], T]) -> T:
+    """Ejecuta `work` en un hilo sin bucle de asyncio en marcha y devuelve su resultado.
+
+    `sync_playwright` falla en un hilo con un bucle de asyncio en marcha, como el
+    kernel de Jupyter. Sin bucle, `work` se ejecuta en el hilo que llama. Con
+    bucle, se ejecuta en un hilo de trabajo propio de esta llamada; sus
+    excepciones suben sin envolver. El hilo termina antes de devolver, también
+    si la espera se interrumpe: la interrupción sube cuando `work` ha terminado.
+    """
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return work()
+    executor = ThreadPoolExecutor(max_workers=1)
+    try:
+        return executor.submit(work).result()
+    finally:
+        executor.shutdown(wait=True)
 
 
 @contextmanager

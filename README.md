@@ -34,7 +34,7 @@ Previsto:
 - macOS.
 - [uv](https://docs.astral.sh/uv/).
 - Python 3.13. Si no está instalado, `uv sync` lo descarga según `.python-version`.
-- Google Chrome instalado en macOS. Lo usa el login de LinkedIn; ver [Iniciar sesión en LinkedIn](#iniciar-sesión-en-linkedin).
+- Google Chrome instalado en macOS. Lo usan el login de LinkedIn y la celda de LinkedIn del notebook; ver [Iniciar sesión en LinkedIn](#iniciar-sesión-en-linkedin) y [Celda de LinkedIn](#celda-de-linkedin).
 - Ollama nativo de macOS, con el servidor arrancado y el modelo descargado (`ollama pull llama3.2`, o el modelo de `OLLAMA_MODEL`). Lo usa la puntuación de ofertas; ver [Configurar Ollama](#configurar-ollama).
 
 ## Instalación y comandos
@@ -336,7 +336,9 @@ La celda «Desde LinkedIn» comprueba la sesión de LinkedIn, lee las ofertas de
 
 Antes de las cuatro listas muestra las búsquedas y las ofertas abiertas de la ejecución, las ofertas leídas y el motivo de la parada, o «no hubo». Una lectura parada por un tope, un captcha o una verificación pasa lo leído a la selección.
 
-Cada oferta que abre la celda cuenta en `max_offers_opened_per_day`, también si después falla la selección o la puntuación, así que volver a ejecutarla gasta más tope del día. Ejecutar el notebook entero también ejecuta esta celda.
+La celda carga `profile.md` antes de abrir Chrome: un error del perfil sale sin abrirlo ni gastar tope. Con el perfil cargado, cada oferta que abre la celda cuenta en `max_offers_opened_per_day` aunque después falle la selección o la puntuación, así que volver a ejecutarla gasta más tope del día. Ejecutar el notebook entero también ejecuta esta celda.
+
+Interrumpir la celda deja terminar la búsqueda o la apertura de oferta en curso, cierra Chrome y no empieza otra.
 
 Si la celda lanza `DomainError`, muestra su texto sin traza y, en dos casos, qué hacer:
 
@@ -425,7 +427,7 @@ Los mensajes de los errores `activity.*` y `linkedin.*` no copian ninguna línea
 | `activity.invalid` | `VALIDATION` | Un evento que se va a anotar no tiene la forma esperada: una URL en un evento que no es `offer_opened` ni `offer_skipped`, o que falta, está vacía o tiene espacios o saltos de línea, o un motivo que falta en `stop` o sobra en otro evento. | `source`: `None`. `field`: `url` o `reason`. |
 | `linkedin.captcha` | `UNAVAILABLE` | El puerto encuentra un captcha. La lectura lo convierte en la parada `captcha` y no lo deja salir. | `ChromeOfferBoard` los lanza con `source` `linkedin.com` y `field` vacío (`None`). |
 | `linkedin.verification` | `UNAVAILABLE` | El puerto encuentra una verificación. La lectura lo convierte en la parada `verification` y no lo deja salir. | `ChromeOfferBoard` los lanza con `source` `linkedin.com` y `field` vacío (`None`). |
-| `linkedin.session` | `UNAVAILABLE` | `LinkedInSession.check` o `ChromeOfferBoard.search` encuentran que LinkedIn no tiene la sesión iniciada. La lectura lo anota como `error` y lo deja subir. La celda de LinkedIn comprueba la sesión antes de leer: si falta ahí, el error sube sin buscar y el registro no cambia. | `source`: `linkedin.com`. `field`: `None`. |
+| `linkedin.session` | `UNAVAILABLE` | `LinkedInSession.check` o `ChromeOfferBoard.search` encuentran que LinkedIn no tiene la sesión iniciada. La lectura lo anota como `error` y lo deja subir. La celda de LinkedIn carga `profile.md` y después comprueba la sesión, antes de leer: un error `profile.*` sube antes de esa comprobación, y si falta la sesión, el error sube sin buscar y el registro no cambia. | `source`: `linkedin.com`. `field`: `None`. |
 | `browser.in_use` | `CONFLICT` | Chrome no arranca y el perfil de Chrome tiene el bloqueo de otra instancia: otra ventana usa el perfil. Lo lanzan el login, la comprobación de la sesión y la lectura. Sin ese bloqueo, el fallo de Playwright sube sin traducir. | `source`: la ruta del perfil de Chrome. `field`: `None`. |
 
 ## Arquitectura

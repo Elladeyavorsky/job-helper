@@ -50,7 +50,7 @@ job-helper es un único paquete Python, `job_helper`, gestionado con uv. El domi
 
 ## Estilo de los casos de uso
 
-Clases que reciben sus dependencias por constructor, con argumentos solo por nombre, y exponen `execute`. El estilo es único en todos los módulos (R-PAR-08). `ReadLinkedInOffers` recibe, entre ellas, `OfferStore`: carga las ofertas guardadas una vez al empezar y descarta cada tarjeta con `discard_reason` antes de abrirla. Las tarjetas son las `OfferCard` que devuelve `OfferBoard.search`, no URL. `ReadAndSelectLinkedInOffers` llama a `ReadLinkedInOffers` y a `SelectAndScoreOffers` (ver «Excepciones y decisiones»).
+Clases que reciben sus dependencias por constructor, con argumentos solo por nombre, y exponen `execute`. El estilo es único en todos los módulos (R-PAR-08). `ReadLinkedInOffers` recibe, entre ellas, `OfferStore`: carga las ofertas guardadas una vez al empezar y descarta cada tarjeta con `discard_reason` antes de abrirla. Las tarjetas son las `OfferCard` que devuelve `OfferBoard.search`, no URL. `ReadAndSelectLinkedInOffers` carga el perfil con `ProfileSource`, comprueba la sesión con `LinkedInSession` y después llama a `ReadLinkedInOffers` y a `SelectAndScoreOffers` (ver «Excepciones y decisiones»).
 
 ## Errores de dominio
 

@@ -194,7 +194,14 @@ class FakeCriteriaSource(CriteriaSource):
 
 
 class FakeProfileSource(ProfileSource):
+    """Origen de perfil en memoria; con `error`, la carga falla."""
+
+    def __init__(self, error: DomainError | None = None) -> None:
+        self._error = error
+
     def load_profile(self) -> Profile:
+        if self._error:
+            raise self._error
         return PROFILE
 
 
@@ -240,6 +247,7 @@ def _use_case(
     scorer: FixedScorer,
     store: FakeOfferStore,
     session_error: DomainError | None = None,
+    profile_error: DomainError | None = None,
 ) -> ReadAndSelectLinkedInOffers:
     read = ReadLinkedInOffers(
         criteria=FakeCriteriaSource(),
@@ -260,6 +268,7 @@ def _use_case(
         )
 
     return ReadAndSelectLinkedInOffers(
+        profiles=FakeProfileSource(profile_error),
         session=RecordingSession(session_calls, session_error),
         read_offers=read,
         select_offers=select,
@@ -382,3 +391,30 @@ def test_empty_reading_selects_nothing() -> None:
     assert result.offers_opened == 0
     assert result.offers_read == 0
     assert result.stop is None
+
+
+def test_profile_error_opens_nothing() -> None:
+    # Escenario 4
+    calls: list[str] = []
+    board = FakeOfferBoard(cards=(_card(A),), events=calls)
+    log = FakeActivityLog()
+    scorer = FixedScorer()
+    store = FakeOfferStore()
+    error = domain_error("profile", "missing")
+
+    with pytest.raises(DomainError) as caught:
+        _use_case(
+            session_calls=calls,
+            board=board,
+            log=log,
+            scorer=scorer,
+            store=store,
+            profile_error=error,
+        ).execute()
+
+    assert caught.value.code == "profile.missing"
+    assert calls == []
+    assert board.calls == []
+    assert log.entries == []
+    assert store.saved == []
+    assert scorer.scored == []

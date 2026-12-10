@@ -147,15 +147,17 @@ def build_read_and_select_linkedin_offers(
 ) -> ReadAndSelectLinkedInOffers:
     """Crea el caso de uso que lee ofertas de LinkedIn y las selecciona y puntúa.
 
-    La lectura y la selección comparten los criterios y el almacén de ofertas.
+    El caso de uso y la selección comparten el origen del perfil; la lectura y
+    la selección comparten los criterios y el almacén de ofertas.
     """
+    profiles = MarkdownProfileSource(profile_path)
     criteria = YamlCriteriaSource(criteria_path)
     store = SqliteOfferStore(database_path)
     settings = read_ollama_settings(environ)
 
     def select_offers(offers: OfferSource) -> SelectAndScoreOffers:
         return SelectAndScoreOffers(
-            profiles=MarkdownProfileSource(profile_path),
+            profiles=profiles,
             criteria=criteria,
             offers=offers,
             scorer=OllamaOfferScorer(model=settings.model, base_url=settings.base_url),
@@ -164,6 +166,7 @@ def build_read_and_select_linkedin_offers(
         )
 
     return ReadAndSelectLinkedInOffers(
+        profiles=profiles,
         session=ChromeLinkedInSession(chrome_profile_path),
         read_offers=ReadLinkedInOffers(
             criteria=criteria,
