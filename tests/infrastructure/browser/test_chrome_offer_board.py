@@ -1,5 +1,6 @@
 """Adaptador ChromeOfferBoard con un navegador simulado; ni Chrome ni LinkedIn."""
 
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,8 @@ from job_helper.infrastructure.browser.linkedin_selectors import (
     DETAIL_MODALITY_SELECTOR,
     DETAIL_WAIT_MS,
     LOCATION_SELECTOR,
+    MODALITY_LABEL_PATTERN,
+    MODALITY_WORDS,
     TITLE_SELECTOR,
 )
 
@@ -559,10 +562,13 @@ def test_open_offer_leaves_unpublished_fields_empty(tmp_path: Path) -> None:
     ("published", "expected"),
     [
         ("Remote", Modality.REMOTE),
+        ("Remoto", Modality.REMOTE),
         ("Hybrid", Modality.HYBRID),
         ("Híbrido", Modality.HYBRID),
+        ("Hibrido", Modality.HYBRID),
         ("Presencial", Modality.ONSITE),
         ("On-site", Modality.ONSITE),
+        ("Onsite", Modality.ONSITE),
         ("Semipresencial", None),
         ("Híbrido (2 días remoto)", None),
         ("Flexible", None),
@@ -578,6 +584,29 @@ def test_open_offer_maps_modality(
     offer = board.open_offer(DETAIL_URL)
 
     assert offer.modality is expected
+
+
+@pytest.mark.parametrize("word", list(MODALITY_WORDS))
+@pytest.mark.parametrize(
+    "case", [str.lower, str.upper], ids=["minusculas", "mayusculas"]
+)
+def test_modality_selector_matches_every_modality_word(word: str, case: Any) -> None:
+    # Escenario 3 y RF-06: la expresión sale de MODALITY_WORDS y cubre cada palabra.
+    assert MODALITY_LABEL_PATTERN in DETAIL_MODALITY_SELECTOR
+    assert re.fullmatch(MODALITY_LABEL_PATTERN, case(word), re.IGNORECASE)
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Trabajo remoto",  # Escenario 4: frase que contiene una palabra
+        "remote-first",  # CB-01: el guion no hace de etiqueta
+        "Semipresencial",  # Escenario 4: palabra dentro de otra
+    ],
+)
+def test_modality_selector_ignores_phrases(phrase: str) -> None:
+    # Escenario 4 y RF-07: solo la etiqueta entera coincide.
+    assert re.fullmatch(MODALITY_LABEL_PATTERN, phrase, re.IGNORECASE) is None
 
 
 @pytest.mark.parametrize(

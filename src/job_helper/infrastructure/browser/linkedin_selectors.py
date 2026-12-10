@@ -45,16 +45,6 @@ DETAIL_DESCRIPTION_SELECTOR = "[data-testid='expandable-text-box']"
 # Línea con el lugar, la fecha y los solicitantes, separados por «·»; el lugar va primero.
 DETAIL_LOCATION_SELECTOR = "main p:has(> span + span)"
 LOCATION_SEPARATOR = "·"
-# Etiquetas de la cabecera (como «Hybrid» o «Full-time»), que son el único texto de su elemento.
-DETAIL_MODALITY_SELECTOR = (
-    "main :text-matches('^(remote|hybrid|on-site|remoto|híbrido|presencial)$', 'i')"
-)
-DETAIL_CONTRACT_TYPE_SELECTOR = (
-    "main :text-matches('^(full-time|part-time|contract|temporary|internship|"
-    "jornada completa|media jornada|contrato|temporal|prácticas)$', 'i')"
-)
-# Milisegundos que se espera a que la página pinte la descripción.
-DETAIL_WAIT_MS = 15_000
 
 # Palabras de la modalidad publicada (en minúsculas) y su valor.
 MODALITY_WORDS = {
@@ -67,3 +57,16 @@ MODALITY_WORDS = {
     "on-site": Modality.ONSITE,
     "onsite": Modality.ONSITE,
 }
+
+# Etiquetas de la cabecera (como «Hybrid» o «Full-time»), que son el único texto de su elemento.
+# La expresión de la modalidad sale de `MODALITY_WORDS`, anclada a la etiqueta entera.
+MODALITY_LABEL_PATTERN = (
+    "^(" + "|".join(re.escape(word) for word in MODALITY_WORDS) + ")$"
+)
+DETAIL_MODALITY_SELECTOR = f"main :text-matches('{MODALITY_LABEL_PATTERN}', 'i')"
+DETAIL_CONTRACT_TYPE_SELECTOR = (
+    "main :text-matches('^(full-time|part-time|contract|temporary|internship|"
+    "jornada completa|media jornada|contrato|temporal|prácticas)$', 'i')"
+)
+# Milisegundos que se espera a que la página pinte la descripción.
+DETAIL_WAIT_MS = 15_000
