@@ -241,7 +241,7 @@ def test_find_similar_asks_one_more_than_limit_above_threshold(tmp_path: Path) -
 
 def test_qdrant_connection_error_is_memory_unreachable(tmp_path: Path) -> None:
     # Escenario 9 (lado del adaptador), RNF-07: el mensaje no copia la oferta.
-    error = ResponseHandlingException(ConnectionError("sin conexión"))
+    error = ResponseHandlingException(httpx.ConnectError("sin conexión"))
     memory = _memory(tmp_path, FakeMemory(error=error))
 
     with pytest.raises(DomainError) as raised:
@@ -250,6 +250,18 @@ def test_qdrant_connection_error_is_memory_unreachable(tmp_path: Path) -> None:
     _assert_unreachable(raised.value, QDRANT_URL)
     assert "oferta-titulo" not in str(raised.value)
     assert "oferta-1" not in str(raised.value)
+
+
+def test_unreadable_qdrant_response_is_not_translated(tmp_path: Path) -> None:
+    # Escenario 2, CB-01: una respuesta que no se puede leer sube con su traza.
+    error = ResponseHandlingException(ValueError("respuesta mal formada"))
+    memory = _memory(tmp_path, FakeMemory(error=error))
+
+    with pytest.raises(ResponseHandlingException) as raised:
+        memory.remember(_marked(OfferMark.APPLIED))
+
+    assert raised.value is error
+    assert raised.value.__traceback__ is not None
 
 
 @pytest.mark.parametrize(
@@ -377,7 +389,7 @@ def test_config_is_local_and_keeps_files_in_data(
     assert config["embedder"]["config"]["ollama_base_url"] == OLLAMA_URL
     assert config["llm"]["provider"] == "ollama"
     assert config["llm"]["config"]["ollama_base_url"] == OLLAMA_URL
-    assert config["history_db_path"] == str(tmp_path / "history.db")
+    assert config["history_db_path"] == ":memory:"
     assert isinstance(config["vector_store"]["config"]["client"], QdrantClient)
 
 

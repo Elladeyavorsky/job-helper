@@ -184,7 +184,9 @@ class Mem0OfferMemory:
                 "provider": "ollama",
                 "config": {"ollama_base_url": self._ollama_base_url},
             },
-            "history_db_path": str(mem0_dir / "history.db"),
+            # Con `infer=False` nadie lee el historial de Mem0: en memoria, el
+            # texto de las ofertas no queda en disco.
+            "history_db_path": ":memory:",
         }
         providers = EmbedderFactory.provider_to_class
         original = providers["ollama"]
@@ -198,9 +200,12 @@ class Mem0OfferMemory:
     def _translated_failures(self) -> Iterator[None]:
         try:
             yield
-        # `qdrant_client` envuelve en esta excepción los fallos de conexión;
-        # una respuesta inesperada de Qdrant sube sin traducir.
+        # `qdrant_client` envuelve en esta excepción los fallos de conexión y
+        # otros. Solo se traducen los de transporte de httpx; el resto sube sin
+        # traducir.
         except ResponseHandlingException as error:
+            if not isinstance(error.source, httpx.TransportError):
+                raise
             fail("memory", "unreachable", source=self._qdrant_url, cause=error)
         # El cliente de `ollama` solo convierte `httpx.ConnectError` en
         # `ConnectionError`; los demás fallos de httpx salen tal cual.
