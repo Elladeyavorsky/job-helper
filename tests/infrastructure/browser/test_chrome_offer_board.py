@@ -1,12 +1,21 @@
 """Adaptador ChromeOfferBoard con un navegador simulado; ni Chrome ni LinkedIn."""
 
+import re
 import time
 from pathlib import Path
 from typing import Any
 
 import pytest
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-from job_helper.domain import DomainError, Kind, Modality, OfferCard, SearchQuery
+from job_helper.domain import (
+    DomainError,
+    Kind,
+    Modality,
+    Offer,
+    OfferCard,
+    SearchQuery,
+)
 from job_helper.infrastructure.browser import ChromeLinkedInSession, ChromeOfferBoard
 from job_helper.infrastructure.browser.linkedin_search_url import search_url
 from job_helper.infrastructure.browser.linkedin_selectors import (
@@ -14,7 +23,15 @@ from job_helper.infrastructure.browser.linkedin_selectors import (
     CARD_ID_ATTRIBUTES,
     CARD_SELECTOR,
     COMPANY_SELECTOR,
+    DETAIL_COMPANY_SELECTOR,
+    DETAIL_CONTRACT_TYPE_SELECTOR,
+    DETAIL_DESCRIPTION_SELECTOR,
+    DETAIL_LOCATION_SELECTOR,
+    DETAIL_MODALITY_SELECTOR,
+    DETAIL_WAIT_MS,
     LOCATION_SELECTOR,
+    MODALITY_LABEL_PATTERN,
+    MODALITY_WORDS,
     TITLE_SELECTOR,
 )
 
@@ -30,6 +47,27 @@ LOGIN_REDIRECTS = [
     "https://www.linkedin.com/uas/login?session_redirect=x",
     "https://www.linkedin.com/authwall?trk=x",
 ]
+CHECKPOINT = "https://www.linkedin.com/checkpoint/challenge/abc"
+DETAIL_URL = "https://www.linkedin.com/jobs/view/4001/"
+PAGE_TITLE = "page-title"
+DETAIL_SELECTORS = (
+    DETAIL_COMPANY_SELECTOR,
+    DETAIL_LOCATION_SELECTOR,
+    DETAIL_MODALITY_SELECTOR,
+    DETAIL_CONTRACT_TYPE_SELECTOR,
+    DETAIL_DESCRIPTION_SELECTOR,
+)
+REQUIRED_TEXTS = {
+    PAGE_TITLE: "Ingeniero de datos | Acme | LinkedIn",
+    DETAIL_COMPANY_SELECTOR: "Acme",
+    DETAIL_DESCRIPTION_SELECTOR: "Buscamos perfil con experiencia.",
+}
+FULL_TEXTS = {
+    **REQUIRED_TEXTS,
+    DETAIL_LOCATION_SELECTOR: "Madrid, España · Hace 1 semana · Más de 100 solicitudes",
+    DETAIL_MODALITY_SELECTOR: "Remoto",
+    DETAIL_CONTRACT_TYPE_SELECTOR: "Jornada completa",
+}
 
 
 class FakeText:
@@ -83,11 +121,15 @@ class FakePage:
         captcha: bool = False,
         redirect_to: str | None = None,
         goto_error: Exception | None = None,
+        texts: dict[str, str] | None = None,
+        render_timeout: bool = False,
     ) -> None:
+        self._render_timeout = render_timeout
         self._cards = cards or []
         self._captcha = captcha
         self._redirect_to = redirect_to
         self._goto_error = goto_error
+        self._texts = texts or {}
         self.url = "about:blank"
         self.calls: list[tuple[str, str]] = []
 
@@ -97,12 +139,25 @@ class FakePage:
             raise self._goto_error
         self.url = self._redirect_to or url
 
+    def title(self) -> str:
+        self.calls.append(("title", ""))
+        return self._texts.get(PAGE_TITLE, "")
+
+    def wait_for_selector(self, selector: str, *, timeout: int) -> None:
+        self.calls.append(("wait", f"{selector}:{timeout}"))
+        if self._render_timeout:
+            raise PlaywrightTimeoutError("not rendered")
+
     def locator(self, selector: str) -> FakeLocator:
         self.calls.append(("locator", selector))
         if selector == CAPTCHA_SELECTOR:
             return FakeLocator([object()] if self._captcha else [])
         if selector == CARD_SELECTOR:
             return FakeLocator(self._cards)
+        if selector in self._texts:
+            return FakeLocator([FakeText(self._texts[selector])])
+        if selector in DETAIL_SELECTORS:
+            return FakeLocator([])
         raise AssertionError(f"selector no previsto: {selector}")
 
 
@@ -447,10 +502,277 @@ def test_search_uses_the_same_chrome_profile_as_the_session(tmp_path: Path) -> N
     assert board_kwargs == session_kwargs == {"channel": "chrome", "headless": False}
 
 
-def test_open_offer_is_not_implemented(tmp_path: Path) -> None:
-    board, _, browser = _board(tmp_path, FakePage())
+def test_open_offer_returns_offer_with_all_published_data(tmp_path: Path) -> None:
+    # CB-03: el texto se normaliza (espacios y saltos), sin quitar palabras.
+    texts = {
+        **FULL_TEXTS,
+        PAGE_TITLE: "(3) Ingeniero \n de   datos | Acme | LinkedIn",
+        DETAIL_DESCRIPTION_SELECTOR: "Experiencia  con\nSQL y Python.",
+    }
+    page = FakePage(texts=texts)
+    board, context, _ = _board(tmp_path, page)
 
-    with pytest.raises(NotImplementedError):
-        board.open_offer("https://www.linkedin.com/jobs/view/4001/")
+    offer = board.open_offer(DETAIL_URL)
 
+    assert offer == Offer(
+        offer_id="4001",
+        url=DETAIL_URL,
+        title="Ingeniero de datos",
+        company="Acme",
+        description="Experiencia con SQL y Python.",
+        location="Madrid, España",
+        modality=Modality.REMOTE,
+        contract_type="Jornada completa",
+    )
+    # RF-08: una sola navegación, y espera a que la página pinte la descripción.
+    assert _gotos(page) == [DETAIL_URL]
+    assert ("wait", f"{DETAIL_DESCRIPTION_SELECTOR}:{DETAIL_WAIT_MS}") in page.calls
+    assert context.closed
+
+
+def test_open_offer_leaves_unpublished_fields_empty(tmp_path: Path) -> None:
+    # CB-02: un campo opcional solo con espacios cuenta como no publicado.
+    texts = {
+        **REQUIRED_TEXTS,
+        DETAIL_LOCATION_SELECTOR: "   ",
+        DETAIL_CONTRACT_TYPE_SELECTOR: " \n ",
+    }
+    board, _, _ = _board(tmp_path, FakePage(texts=texts))
+
+    offer = board.open_offer(DETAIL_URL)
+
+    assert offer == Offer(
+        offer_id="4001",
+        url=DETAIL_URL,
+        title="Ingeniero de datos",
+        company="Acme",
+        description="Buscamos perfil con experiencia.",
+    )
+    assert offer.location is None
+    assert offer.modality is None
+    assert offer.seniority is None
+    assert offer.contract_type is None
+    assert offer.sector is None
+    assert offer.salary_min is None
+    assert offer.salary_max is None
+    assert offer.required_languages == ()
+
+
+@pytest.mark.parametrize(
+    ("published", "expected"),
+    [
+        ("Remote", Modality.REMOTE),
+        ("Remoto", Modality.REMOTE),
+        ("Hybrid", Modality.HYBRID),
+        ("Híbrido", Modality.HYBRID),
+        ("Hibrido", Modality.HYBRID),
+        ("Presencial", Modality.ONSITE),
+        ("On-site", Modality.ONSITE),
+        ("Onsite", Modality.ONSITE),
+        ("Semipresencial", None),
+        ("Híbrido (2 días remoto)", None),
+        ("Flexible", None),
+        ("", None),
+    ],
+)
+def test_open_offer_maps_modality(
+    tmp_path: Path, published: str, expected: Modality | None
+) -> None:
+    texts = {**REQUIRED_TEXTS, DETAIL_MODALITY_SELECTOR: published}
+    board, _, _ = _board(tmp_path, FakePage(texts=texts))
+
+    offer = board.open_offer(DETAIL_URL)
+
+    assert offer.modality is expected
+
+
+@pytest.mark.parametrize("word", list(MODALITY_WORDS))
+@pytest.mark.parametrize(
+    "case", [str.lower, str.upper], ids=["minusculas", "mayusculas"]
+)
+def test_modality_selector_matches_every_modality_word(word: str, case: Any) -> None:
+    # Escenario 3 y RF-06: la expresión sale de MODALITY_WORDS y cubre cada palabra.
+    assert MODALITY_LABEL_PATTERN in DETAIL_MODALITY_SELECTOR
+    assert re.fullmatch(MODALITY_LABEL_PATTERN, case(word), re.IGNORECASE)
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Trabajo remoto",  # Escenario 4: frase que contiene una palabra
+        "remote-first",  # CB-01: el guion no hace de etiqueta
+        "Semipresencial",  # Escenario 4: palabra dentro de otra
+    ],
+)
+def test_modality_selector_ignores_phrases(phrase: str) -> None:
+    # Escenario 4 y RF-07: solo la etiqueta entera coincide.
+    assert re.fullmatch(MODALITY_LABEL_PATTERN, phrase, re.IGNORECASE) is None
+
+
+@pytest.mark.parametrize(
+    ("redirect", "captcha", "code"),
+    [
+        (LOGIN_REDIRECTS[0], False, "linkedin.session"),
+        (CHECKPOINT, False, "linkedin.verification"),
+        (None, True, "linkedin.captcha"),
+    ],
+)
+def test_open_offer_fails_without_session_verification_or_captcha(
+    tmp_path: Path, redirect: str | None, captcha: bool, code: str
+) -> None:
+    page = FakePage(texts=FULL_TEXTS, redirect_to=redirect, captcha=captcha)
+    board, context, _ = _board(tmp_path, page)
+
+    with pytest.raises(DomainError) as raised:
+        board.open_offer(DETAIL_URL)
+
+    error = raised.value
+    assert error.code == code
+    assert error.kind is Kind.UNAVAILABLE
+    assert error.source == "linkedin.com"
+    # Ningún campo de la oferta se lee; solo se comprueba el captcha.
+    assert all(
+        selector == CAPTCHA_SELECTOR
+        for name, selector in page.calls
+        if name == "locator"
+    )
+    assert context.closed
+
+
+@pytest.mark.parametrize(
+    ("selector", "field"),
+    [
+        (PAGE_TITLE, "title"),
+        (DETAIL_COMPANY_SELECTOR, "company"),
+        (DETAIL_DESCRIPTION_SELECTOR, "description"),
+    ],
+)
+@pytest.mark.parametrize("value", [None, "   "], ids=["ausente", "vacio"])
+def test_open_offer_fails_when_required_field_is_missing(
+    tmp_path: Path, selector: str, field: str, value: str | None
+) -> None:
+    texts = {k: v for k, v in REQUIRED_TEXTS.items() if k != selector}
+    if value is not None:
+        texts[selector] = value
+    board, context, _ = _board(tmp_path, FakePage(texts=texts))
+
+    with pytest.raises(DomainError) as raised:
+        board.open_offer(DETAIL_URL)
+
+    error = raised.value
+    assert error.code == "offer.invalid"
+    assert error.field == field
+    # RNF-02: el mensaje no lleva la URL.
+    assert DETAIL_URL not in str(error)
+    assert context.closed
+
+
+def test_open_offer_does_not_invent_offer_after_redirect(tmp_path: Path) -> None:
+    # CB-04: una redirección que no es login ni verificación, sin datos, no inventa la oferta.
+    redirect = "https://www.linkedin.com/jobs/search/?keywords=ingeniero"
+    page = FakePage(texts={}, redirect_to=redirect)
+    board, context, _ = _board(tmp_path, page)
+
+    with pytest.raises(DomainError) as raised:
+        board.open_offer(DETAIL_URL)
+
+    assert raised.value.code == "offer.invalid"
+    assert raised.value.field == "title"
+    assert context.closed
+
+
+@pytest.mark.parametrize(
+    ("url", "offer_id"),
+    [
+        (DETAIL_URL, "4001"),
+        # CB-01: parámetros de consulta y texto antes del número.
+        ("https://www.linkedin.com/jobs/view/titulo-4001/?x=1", "4001"),
+    ],
+)
+def test_open_offer_extracts_offer_id_from_url(
+    tmp_path: Path, url: str, offer_id: str
+) -> None:
+    board, _, _ = _board(tmp_path, FakePage(texts=FULL_TEXTS))
+
+    offer = board.open_offer(url)
+
+    assert offer.offer_id == offer_id
+    assert offer.url == url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.linkedin.com/jobs/search/",
+        "https://www.linkedin.com/jobs/view/abc/",
+    ],
+)
+def test_open_offer_fails_without_offer_id_in_url(tmp_path: Path, url: str) -> None:
+    page = FakePage(texts=FULL_TEXTS)
+    board, _, browser = _board(tmp_path, page)
+
+    with pytest.raises(DomainError) as raised:
+        board.open_offer(url)
+
+    assert raised.value.code == "offer.invalid"
+    assert raised.value.field == "offer_id"
+    # El identificador se valida antes de abrir Chrome.
     assert browser.playwright.launches == []
+    assert _gotos(page) == []
+
+
+def test_open_offer_closes_context_when_navigation_fails(tmp_path: Path) -> None:
+    page = FakePage(texts=FULL_TEXTS, goto_error=TimeoutError("navigation timeout"))
+    board, context, browser = _board(tmp_path, page)
+
+    with pytest.raises(TimeoutError):
+        board.open_offer(DETAIL_URL)
+
+    assert context.closed
+    assert browser.exited
+
+
+@pytest.mark.parametrize(
+    ("page_title", "expected"),
+    [
+        ("Data | Engineer | Acme | LinkedIn", "Data | Engineer"),
+        ("(12) Ingeniero | Acme | LinkedIn", "Ingeniero"),
+        ("LinkedIn", None),
+        ("", None),
+    ],
+)
+def test_open_offer_reads_the_title_from_the_page_title(
+    tmp_path: Path, page_title: str, expected: str | None
+) -> None:
+    texts = {**REQUIRED_TEXTS, PAGE_TITLE: page_title}
+    board, _, _ = _board(tmp_path, FakePage(texts=texts))
+
+    if expected is None:
+        with pytest.raises(DomainError) as raised:
+            board.open_offer(DETAIL_URL)
+        assert raised.value.field == "title"
+    else:
+        assert board.open_offer(DETAIL_URL).title == expected
+
+
+def test_open_offer_reads_the_location_before_the_first_separator(
+    tmp_path: Path,
+) -> None:
+    texts = {**REQUIRED_TEXTS, DETAIL_LOCATION_SELECTOR: " · Hace 1 semana"}
+    board, _, _ = _board(tmp_path, FakePage(texts=texts))
+
+    assert board.open_offer(DETAIL_URL).location is None
+
+
+def test_open_offer_fails_with_offer_invalid_when_page_never_renders(
+    tmp_path: Path,
+) -> None:
+    # La espera agotada no sube como error de Playwright: la oferta queda inválida.
+    page = FakePage(texts={}, render_timeout=True)
+    board, context, _ = _board(tmp_path, page)
+
+    with pytest.raises(DomainError) as raised:
+        board.open_offer(DETAIL_URL)
+
+    assert raised.value.code == "offer.invalid"
+    assert context.closed

@@ -28,6 +28,10 @@ _BOARD_WARNINGS = {
 }
 
 
+# Oferta que no se puede leer: se salta y la lectura sigue.
+_INVALID_OFFER = "offer.invalid"
+
+
 @dataclass(frozen=True, kw_only=True)
 class LinkedInReading:
     """Ofertas leídas, en orden, e intentos de la ejecución.
@@ -45,8 +49,9 @@ class ReadLinkedInOffers:
     """Hace las búsquedas planificadas y abre sus resultados, anotando cada paso.
 
     Cada intento se anota antes de la llamada, así que cuenta aunque falle. Un
-    tope, un captcha o una verificación terminan la lectura con lo leído; una
-    interrupción o cualquier otro error se anotan y suben.
+    tope, un captcha o una verificación terminan la lectura con lo leído. Una
+    oferta que falla con `offer.invalid` al abrirla se salta y se anota como
+    `offer_skipped`; una interrupción o cualquier otro error se anotan y suben.
     """
 
     def __init__(
@@ -114,7 +119,12 @@ class ReadLinkedInOffers:
                     self._record(ActivityEvent.OFFER_OPENED, url=url)
                     budget = budget.with_offer_opened()
                     opened_urls.add(url)
-                    offers.append(self._board.open_offer(url))
+                    try:
+                        offers.append(self._board.open_offer(url))
+                    except DomainError as error:
+                        if error.code != _INVALID_OFFER:
+                            raise
+                        self._record(ActivityEvent.OFFER_SKIPPED, url=url)
                 if stop:
                     break
         except DomainError as error:

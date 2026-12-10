@@ -1,6 +1,6 @@
 # job-helper
 
-job-helper es una ayuda personal para la búsqueda de empleo. Hoy carga y valida el perfil y los criterios de la persona, separa las ofertas de un fichero local en aceptadas y descartadas (descarta las que no cumplen los criterios y las duplicadas) y puntúa ofertas con un modelo local de Ollama para quedarse con las que mejor encajan. Un notebook de Jupyter hace las dos cosas en una sola ejecución: puntúa solo las aceptadas y muestra las mejores, las puntuadas que quedan fuera, las descartadas y las no puntuadas. Esa ejecución guarda el estado de cada oferta en una base de datos SQLite local, reutiliza las notas que no han cambiado y descarta las ofertas que la persona marca como aplicadas o sin interés. Una lectura de LinkedIn con topes diarios y por ejecución y un registro de actividad en un fichero de texto completan el paquete; de LinkedIn, el adaptador del navegador abre la sesión y, con `ChromeOfferBoard`, busca con los filtros de la búsqueda y lee las tarjetas de la primera página; solo `open_offer` queda pendiente (paso 9) y lanza `NotImplementedError`. El paquete Python `job_helper` tiene tres capas: dominio, aplicación e infraestructura. La presentación es el notebook de `notebooks/`, fuera del paquete, que selecciona y puntúa las ofertas, y el comando `src/job_helper/login.py` (`python -m job_helper.login`), dentro del paquete. Completan la base las plantillas del perfil, de los criterios y de las ofertas, los tests, el linter y la verificación de fronteras entre capas.
+job-helper es una ayuda personal para la búsqueda de empleo. Hoy carga y valida el perfil y los criterios de la persona, separa las ofertas de un fichero local en aceptadas y descartadas (descarta las que no cumplen los criterios y las duplicadas) y puntúa ofertas con un modelo local de Ollama para quedarse con las que mejor encajan. Un notebook de Jupyter hace las dos cosas en una sola ejecución: puntúa solo las aceptadas y muestra las mejores, las puntuadas que quedan fuera, las descartadas y las no puntuadas. Esa ejecución guarda el estado de cada oferta en una base de datos SQLite local, reutiliza las notas que no han cambiado y descarta las ofertas que la persona marca como aplicadas o sin interés. Una lectura de LinkedIn con topes diarios y por ejecución y un registro de actividad en un fichero de texto completan el paquete; de LinkedIn, el adaptador del navegador abre la sesión y, con `ChromeOfferBoard`, busca con los filtros de la búsqueda, lee las tarjetas de la primera página y abre cada oferta para leer su detalle. El paquete Python `job_helper` tiene tres capas: dominio, aplicación e infraestructura. La presentación es el notebook de `notebooks/`, fuera del paquete, que selecciona y puntúa las ofertas, y el comando `src/job_helper/login.py` (`python -m job_helper.login`), dentro del paquete. Completan la base las plantillas del perfil, de los criterios y de las ofertas, los tests, el linter y la verificación de fronteras entre capas.
 
 ## Estado
 
@@ -8,7 +8,7 @@ Existe:
 
 - El proyecto uv con Python 3.13 y `uv.lock` versionado.
 - El dominio, con los modelos del perfil (`Profile`), los criterios (`Criteria`) y la oferta (`Offer`), la modalidad (`remote`, `hybrid` u `onsite`), la selección de ofertas (`select_offers`) con sus motivos de descarte, la puntuación de ofertas (`score_offer` y `best_offers`, con los aspectos de la rúbrica en `RubricAspect`), el reparto de las puntuadas entre las mejores y las que quedan fuera, con su motivo (`rank_offers`), el seguimiento de las ofertas guardadas (`TrackedOffer`, con su estado `OfferStatus` y su marca `OfferMark`; el emparejamiento con las ofertas del fichero, `review_offers`, y la huella de la nota, `scoring_fingerprint`), las búsquedas planificadas como parejas de rol y lugar (`SearchQuery`), la actividad en LinkedIn (los eventos del registro, `ActivityEntry` y `ActivityEvent`; los motivos de parada, `StopReason`; el recuento diario, `opened_offers_on`, y los topes de la lectura, `ReadingBudget`), la tarjeta de resultados de una búsqueda (`OfferCard`, con `discard_reason` y su motivo `DiscardReason`) y el catálogo de errores. Los criterios, la oferta y la nota de cada aspecto comprueban sus reglas al crearse.
-- La aplicación, con los casos de uso `CheckProfileAndCriteria`, `SelectOffers`, `ScoreOffers`, `SelectAndScoreOffers`, que selecciona y puntúa en una sola ejecución, `MarkOffer` y `UnmarkOffer`, que ponen y quitan la marca de una oferta guardada, `ReadLinkedInOffers`, que lee ofertas de LinkedIn sin pasar de los topes, y `LogInToLinkedIn`, que abre LinkedIn para que la persona inicie sesión, y sus ocho puertos, `ProfileSource`, `CriteriaSource`, `OfferSource`, `OfferScorer`, `OfferStore`, `ActivityLog`, `OfferBoard` y `LinkedInSession`. `OfferBoard`, el puerto que busca y abre ofertas, tiene el adaptador `ChromeOfferBoard`, que busca y lee las tarjetas; abrir una oferta sigue pendiente.
+- La aplicación, con los casos de uso `CheckProfileAndCriteria`, `SelectOffers`, `ScoreOffers`, `SelectAndScoreOffers`, que selecciona y puntúa en una sola ejecución, `MarkOffer` y `UnmarkOffer`, que ponen y quitan la marca de una oferta guardada, `ReadLinkedInOffers`, que lee ofertas de LinkedIn sin pasar de los topes, y `LogInToLinkedIn`, que abre LinkedIn para que la persona inicie sesión, y sus ocho puertos, `ProfileSource`, `CriteriaSource`, `OfferSource`, `OfferScorer`, `OfferStore`, `ActivityLog`, `OfferBoard` y `LinkedInSession`. `OfferBoard`, el puerto que busca y abre ofertas, tiene el adaptador `ChromeOfferBoard`, que busca, lee las tarjetas y abre cada oferta para leer su detalle.
 - El adaptador `storage/`, que carga `profile.md`, `criteria.yaml` y `offers.yaml` y los valida, guarda el estado de las ofertas en SQLite (`SqliteOfferStore`) y anota la actividad en LinkedIn en un fichero de texto (`TextActivityLog`), y el adaptador `ai/`, que pide las notas de cada oferta a Ollama a través de LangChain, sin LangGraph (`OllamaOfferScorer`). El adaptador `browser/` tiene `ChromeLinkedInSession`, que abre Google Chrome con Playwright y un perfil persistente para el login en LinkedIn.
 - La raíz de composición `composition.py`, que crea cada caso de uso con sus cargadores y, los que puntúan, con el adaptador de Ollama; el que selecciona y puntúa y los que ponen y quitan la marca, con el de SQLite. Fija la ruta del registro de actividad (`ACTIVITY_LOG_PATH`) y la del perfil de Chrome (`CHROME_PROFILE_PATH`); `build_log_in_to_linkedin` crea el caso de uso del login. El que lee LinkedIn aún no tiene función que lo cree. Ver [Comprobar el perfil y los criterios](#comprobar-el-perfil-y-los-criterios), [Seleccionar las ofertas](#seleccionar-las-ofertas), [Puntuar las ofertas](#puntuar-las-ofertas), [Seleccionar y puntuar las ofertas](#seleccionar-y-puntuar-las-ofertas), [Estado guardado de las ofertas](#estado-guardado-de-las-ofertas) y [Límites del uso de LinkedIn](#límites-del-uso-de-linkedin).
 - El notebook `notebooks/select_and_score_offers.ipynb` de la presentación, fuera del paquete. Ver [Usar el notebook](#usar-el-notebook).
@@ -24,7 +24,7 @@ Existe:
 Previsto:
 
 - Una lista diaria con las 5 ofertas de LinkedIn que mejor encajan con el perfil de la persona.
-- La lectura de ofertas con Playwright sobre Chrome (la sesión de LinkedIn y el adaptador que busca ya existen; faltan la apertura de cada oferta, `open_offer`, y la función de la raíz de composición que crea la lectura de LinkedIn).
+- La lectura de ofertas con Playwright sobre Chrome (la sesión de LinkedIn y el adaptador que busca y abre ofertas ya existen; faltan la función de la raíz de composición que crea la lectura de LinkedIn y conectar esa lectura con el notebook, en el paso 10).
 
 ## Requisitos
 
@@ -141,6 +141,8 @@ Devuelve las ofertas aceptadas y, aparte, las descartadas, las dos en el orden d
 
 Si falta el dato que una exclusión necesita, esa exclusión no descarta la oferta: `seniority`, `modality`, `sector` o `contract_type` sin valor, oferta híbrida sin `location`, `salary_max` sin valor (aunque haya `salary_min`) o `required_languages` vacía. Una lista de exclusión vacía no descarta nada. Con la exclusión de híbridas activa y `preferences.hybrid_locations` vacía, se descarta toda oferta híbrida con `location`.
 
+Las ofertas leídas de LinkedIn llegan sin seniority ni sector, así que `exclusions.seniority` y `exclusions.sectors` no las descartan.
+
 Las comparaciones de texto ignoran mayúsculas, acentos y espacios de más. Un texto contiene un término si el término aparece como palabra o frase completa, sin una letra, un dígito o un guion bajo pegados a ninguno de sus lados: vetar «Java» no descarta «JavaScript», vetar «director» descarta «Senior Director» y «C++» o «24/7» coinciden con la misma regla.
 
 Dos ofertas son la misma si coinciden en `offer_id`, en `url`, o a la vez en `title`, `company` y `location`; si a alguna de las dos le falta `location`, la última regla no se aplica. Se conserva la primera; cada repetición se descarta con `duplicate`, además de los motivos de exclusión que le apliquen.
@@ -153,7 +155,7 @@ La carga de `offers.yaml` falla como la del perfil y los criterios: para en el p
 | `offer.malformed` | El fichero no se puede leer como UTF-8, no es YAML, está vacío o su raíz no es una lista. |
 | `offer.missing` | Falta una clave obligatoria. |
 | `offer.unexpected` | Sobra o se repite una clave. |
-| `offer.invalid` | Un valor no tiene el tipo esperado, un texto distinto de `description` está vacío, un salario es negativo o un elemento no es un mapa. |
+| `offer.invalid` | Un valor no tiene el tipo esperado, un texto distinto de `description` está vacío, un salario es negativo o un elemento no es un mapa. `ChromeOfferBoard.open_offer` también la lanza si falta el identificador de la oferta (`offer_id`), el título, la empresa o la descripción; `ReadLinkedInOffers` salta esa oferta y anota `offer_skipped`. |
 | `offer.order` | `salary_min` es mayor que `salary_max`. |
 
 ### Puntuar las ofertas
@@ -335,13 +337,13 @@ La sesión queda en el perfil de Chrome `data/chrome-profile/`, que git ignora (
 
 El acuerdo de usuario de LinkedIn prohíbe automatizar su web, y la cuenta que lo haga puede quedar restringida. La lectura de ofertas sigue estos límites:
 
-- Solo lectura. El adaptador `ChromeOfferBoard` solo busca y lee las tarjetas de la primera página, con una sola navegación. El login solo abre la página de LinkedIn para que la persona escriba sus datos.
+- Solo lectura. El adaptador `ChromeOfferBoard` busca, lee las tarjetas de la primera página y abre cada oferta para leer su detalle, con una navegación por búsqueda y otra por oferta. El login solo abre la página de LinkedIn para que la persona escriba sus datos.
 - Pocas búsquedas y pocas ofertas por ejecución y por día, con los topes de `criteria.yaml`, y cada ejecución se lanza a mano (la raíz de composición aún no crea el caso de uso).
 - Parada ante un captcha o una verificación, sin ningún intento más.
 - Sin técnicas para ocultar la automatización: sin scroll, paginación ni pausas artificiales.
-- Sin visitar perfiles de personas: el adaptador solo lee la lista de resultados.
+- Sin visitar perfiles de personas: el adaptador lee las tarjetas de la búsqueda y el detalle de cada oferta abierta, nunca el perfil de nadie.
 
-El caso de uso `ReadLinkedInOffers` lee las ofertas a través del puerto `OfferBoard`, que busca y abre ofertas, y anota cada paso en el registro de actividad. `ChromeOfferBoard` implementa `search`: busca con los filtros de la búsqueda planificada y devuelve las tarjetas de la primera página (identificador, título, empresa y lugar), con una sola por `offer_id`: la primera en el orden de la página. Antes comprueba la sesión, la verificación y el captcha. `open_offer` sigue pendiente, así que la raíz de composición no crea el caso de uso todavía y los tests lo prueban con un portal simulado.
+El caso de uso `ReadLinkedInOffers` lee las ofertas a través del puerto `OfferBoard`, que busca y abre ofertas, y anota cada paso en el registro de actividad. `ChromeOfferBoard` implementa `search`: busca con los filtros de la búsqueda planificada y devuelve las tarjetas de la primera página (identificador, título, empresa y lugar), con una sola por `offer_id`: la primera en el orden de la página. Antes comprueba la sesión, la verificación y el captcha. `open_offer` abre la oferta con una sola navegación, con las mismas comprobaciones de sesión, verificación y captcha, espera a que la página pinte la descripción y lee título (del `<title>` de la página, porque LinkedIn ya no publica `h1` ni clases estables), empresa, descripción, lugar, modalidad y tipo de contrato; lugar, modalidad y tipo de contrato quedan en `None` si la página no los muestra. Seniority y sector no se leen, porque la página no los publica, y quedan en `None`; por eso `exclusions.seniority` y `exclusions.sectors` no descartan estas ofertas. La modalidad sale de una etiqueta de la página cuyo texto entero es una de las palabras de `MODALITY_WORDS` (`remoto`, `remote`, `híbrido`, `hibrido`, `hybrid`, `presencial`, `on-site` u `onsite`), sin distinguir mayúsculas; si ninguna etiqueta es solo una de esas palabras, la modalidad es `None`, como con «Semipresencial» o «Híbrido (2 días remoto)». El sueldo y los idiomas no se leen. Si falta el identificador en la URL o un dato obligatorio (título, empresa o descripción), falla con `offer.invalid`; `ReadLinkedInOffers` salta esa oferta (ver más abajo). La raíz de composición no crea el caso de uso todavía (paso 10) y los tests lo prueban con un portal simulado.
 
 ### Topes de la lectura
 
@@ -361,6 +363,8 @@ Un tope detiene la lectura cuando impide el siguiente intento. La lectura termin
 
 Ante un captcha o una verificación, el puerto lanza `DomainError` con `linkedin.captcha` o `linkedin.verification`. La lectura se detiene al instante, sin ningún intento más, y devuelve lo leído con el motivo `captcha` o `verification`; el error no sale del caso de uso. Si el aviso llega al abrir una oferta, esa oferta no está en lo leído, pero su intento cuenta.
 
+Si `open_offer` falla con `offer.invalid`, la lectura salta esa oferta: anota `offer_skipped` con su URL, sigue con la tarjeta siguiente y conserva lo ya leído. La oferta saltada no entra en `offers`, no cambia `stop` y su intento cuenta en `offers_opened` y en los topes. Solo se salta el `offer.invalid` de `open_offer`; el de una búsqueda y cualquier otro error distinto de `linkedin.captcha` y `linkedin.verification` se anota como `error` y suben.
+
 Una interrupción manual (`KeyboardInterrupt`) anota la parada con el motivo `interrupted` y sigue subiendo. Cualquier otro error durante la lectura, también un `DomainError` del puerto con otro código, anota la parada con el motivo `error` y sube sin cambios.
 
 `execute` devuelve `LinkedInReading`, con `offers` (las ofertas leídas, en orden), `searches` y `offers_opened` (los intentos de la ejecución) y `stop` (el motivo de la parada, o `None` si no la hubo). Los motivos son `max_searches`, `max_offers_opened`, `max_offers_opened_per_day`, `captcha`, `verification`, `interrupted` y `error`; los dos últimos solo quedan en el registro, porque la lectura sube sin devolver resultado.
@@ -376,30 +380,33 @@ Cada evento ocupa una línea, en el orden en que ocurren, y se escribe cuando oc
 | `start` | Al empezar, después de cargar los criterios, leer el registro y cargar las ofertas guardadas. |
 | `search` | Antes de cada búsqueda. |
 | `offer_opened` | Antes de abrir cada oferta. |
+| `offer_skipped` | Después de `offer_opened`, si la oferta falla con `offer.invalid` y se salta. |
 | `stop` | Si la lectura para, con su motivo. |
 | `end` | Al terminar, también después de una parada, una interrupción o un error. |
 
-Cada línea tiene la forma `AAAA-MM-DD HH:MM:SS evento`, con la fecha y la hora del reloj que recibe el caso de uso, al segundo. Ese reloj debe dar la hora local del ordenador, porque con ella se cuenta «hoy» en el recuento diario. La de `offer_opened` añade la URL de la oferta y la de `stop`, su motivo, separados por un espacio:
+Cada línea tiene la forma `AAAA-MM-DD HH:MM:SS evento`, con la fecha y la hora del reloj que recibe el caso de uso, al segundo. Ese reloj debe dar la hora local del ordenador, porque con ella se cuenta «hoy» en el recuento diario. La de `offer_opened` y la de `offer_skipped` añaden la URL de la oferta y la de `stop`, su motivo, separados por un espacio:
 
 ```text
 2026-12-08 10:15:02 start
 2026-12-08 10:15:02 search
 2026-12-08 10:15:05 offer_opened https://www.linkedin.com/jobs/view/1001/
 2026-12-08 10:15:09 offer_opened https://www.linkedin.com/jobs/view/1002/
-2026-12-08 10:15:12 stop max_offers_opened
-2026-12-08 10:15:12 end
+2026-12-08 10:15:10 offer_skipped https://www.linkedin.com/jobs/view/1002/
+2026-12-08 10:15:12 offer_opened https://www.linkedin.com/jobs/view/1003/
+2026-12-08 10:15:15 stop max_offers_opened
+2026-12-08 10:15:15 end
 ```
 
 El registro no copia el perfil, los criterios, los datos de las ofertas salvo su URL, ni las respuestas del modelo. Una URL vacía o con espacios o saltos de línea no cabe en una línea: el evento falla con `activity.invalid`, y la lectura anota la parada con el motivo `error` y sube.
 
-El recuento diario sale del registro: al empezar, la lectura cuenta las líneas `offer_opened` con la fecha de hoy; las de otros días no cuentan. Borrar el registro, o sus líneas de hoy, reinicia ese recuento. Un error de carga de `criteria.yaml` sube antes de leer el registro, y `activity.malformed` y `store.malformed` suben antes de anotar `start`: en los tres casos el registro no cambia. Una última línea sin salto de línea final se lee igual, y la escritura siguiente añade antes el salto que falta. Otro fallo del sistema de ficheros al leer o escribir el registro, como la falta de permiso o una carpeta en su ruta, sube sin traducir.
+El recuento diario sale del registro: al empezar, la lectura cuenta las líneas `offer_opened` con la fecha de hoy (`offer_skipped` no suma); las de otros días no cuentan. Borrar el registro, o sus líneas de hoy, reinicia ese recuento. Un error de carga de `criteria.yaml` sube antes de leer el registro, y `activity.malformed` y `store.malformed` suben antes de anotar `start`: en los tres casos el registro no cambia. Una última línea sin salto de línea final se lee igual, y la escritura siguiente añade antes el salto que falta. Otro fallo del sistema de ficheros al leer o escribir el registro, como la falta de permiso o una carpeta en su ruta, sube sin traducir.
 
 Los mensajes de los errores `activity.*` y `linkedin.*` no copian ninguna línea del registro, URL ni motivo. `activity.malformed` conserva su causa.
 
 | Código | `kind` | Cuándo | `source` y `field` |
 | --- | --- | --- | --- |
-| `activity.malformed` | `VALIDATION` | El registro no se puede leer como UTF-8, o una línea no tiene la forma esperada: fecha y hora, un evento conocido y, solo en `offer_opened`, la URL y, solo en `stop`, un motivo conocido. | `source`: la ruta del registro, tal como se pasó. `field`: el número de la línea que falla, contado desde 1, o `None` si el fichero no es UTF-8. |
-| `activity.invalid` | `VALIDATION` | Un evento que se va a anotar no tiene la forma esperada: una URL en un evento que no es `offer_opened`, o que falta, está vacía o tiene espacios o saltos de línea, o un motivo que falta en `stop` o sobra en otro evento. | `source`: `None`. `field`: `url` o `reason`. |
+| `activity.malformed` | `VALIDATION` | El registro no se puede leer como UTF-8, o una línea no tiene la forma esperada: fecha y hora, un evento conocido y, solo en `offer_opened` y `offer_skipped`, la URL y, solo en `stop`, un motivo conocido. | `source`: la ruta del registro, tal como se pasó. `field`: el número de la línea que falla, contado desde 1, o `None` si el fichero no es UTF-8. |
+| `activity.invalid` | `VALIDATION` | Un evento que se va a anotar no tiene la forma esperada: una URL en un evento que no es `offer_opened` ni `offer_skipped`, o que falta, está vacía o tiene espacios o saltos de línea, o un motivo que falta en `stop` o sobra en otro evento. | `source`: `None`. `field`: `url` o `reason`. |
 | `linkedin.captcha` | `UNAVAILABLE` | El puerto encuentra un captcha. La lectura lo convierte en la parada `captcha` y no lo deja salir. | `ChromeOfferBoard` los lanza con `source` `linkedin.com` y `field` vacío (`None`). |
 | `linkedin.verification` | `UNAVAILABLE` | El puerto encuentra una verificación. La lectura lo convierte en la parada `verification` y no lo deja salir. | `ChromeOfferBoard` los lanza con `source` `linkedin.com` y `field` vacío (`None`). |
 | `linkedin.session` | `UNAVAILABLE` | `LinkedInSession.check` o `ChromeOfferBoard.search` encuentran que LinkedIn no tiene la sesión iniciada. La lectura lo anota como `error` y lo deja subir. | `source`: `linkedin.com`. `field`: `None`. |

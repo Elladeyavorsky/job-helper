@@ -610,7 +610,7 @@ def test_url_that_does_not_fit_in_a_line_is_an_error(url: str) -> None:
 @pytest.mark.parametrize("failing_call", [1, 2], ids=["search", "open"])
 @pytest.mark.parametrize(
     "error",
-    [RuntimeError("fallo"), domain_error("offer", "invalid", field="title")],
+    [RuntimeError("fallo"), domain_error("linkedin", "session", source="linkedin.com")],
     ids=["other", "domain"],
 )
 def test_other_board_error_is_logged_and_raised(
@@ -844,3 +844,150 @@ def test_card_without_location_is_opened_when_only_title_and_company_match() -> 
     ).execute()
 
     assert result == _reading(A, searches=1, offers_opened=1)
+
+
+def _invalid() -> DomainError:
+    return domain_error("offer", "invalid", field="title")
+
+
+def test_invalid_offer_is_skipped_and_reading_goes_on() -> None:
+    # Escenario 4
+    board = FakeOfferBoard({"rol": (A, B, C)}, failures={3: _invalid()})
+    log = FakeActivityLog()
+
+    result = _use_case(board, log).execute()
+
+    assert board.calls == ["search rol", f"open {A}", f"open {B}", f"open {C}"]
+    assert result == _reading(A, C, searches=1, offers_opened=3)
+    assert result.stop is None
+
+
+def test_skipped_offer_leaves_a_warning_right_after_its_attempt() -> None:
+    # Escenario 5
+    board = FakeOfferBoard({"rol": (A, B, C)}, failures={3: _invalid()})
+    log = FakeActivityLog()
+
+    _use_case(board, log).execute()
+
+    assert log.lines() == [
+        "start",
+        "search",
+        f"offer_opened {A}",
+        f"offer_opened {B}",
+        f"offer_skipped {B}",
+        f"offer_opened {C}",
+        "end",
+    ]
+
+
+def test_each_invalid_offer_leaves_its_own_warning() -> None:
+    # Escenario 6
+    board = FakeOfferBoard(
+        {"rol": (A, B, C, D)},
+        failures={2: _invalid(), 4: _invalid()},
+    )
+    log = FakeActivityLog()
+
+    result = _use_case(board, log).execute()
+
+    assert board.calls == [
+        "search rol",
+        f"open {A}",
+        f"open {B}",
+        f"open {C}",
+        f"open {D}",
+    ]
+    assert result == _reading(B, D, searches=1, offers_opened=4)
+    assert [line for line in log.lines() if line.startswith("offer_skipped")] == [
+        f"offer_skipped {A}",
+        f"offer_skipped {C}",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("limits", "stop"),
+    [
+        ({"max_offers_opened": 2}, "max_offers_opened"),
+        ({"max_offers_opened_per_day": 2}, "max_offers_opened_per_day"),
+    ],
+)
+def test_skipped_offer_counts_against_the_limits(
+    limits: dict[str, int], stop: str
+) -> None:
+    # Escenario 7 y RF-05
+    board = FakeOfferBoard({"rol": (A, B, C, D)}, failures={2: _invalid()})
+    log = FakeActivityLog()
+
+    result = _use_case(board, log, _criteria(**limits)).execute()
+
+    assert board.calls == ["search rol", f"open {A}", f"open {B}"]
+    assert result == _reading(B, searches=1, offers_opened=2, stop=stop)
+    assert log.lines()[-3:] == [f"offer_opened {B}", f"stop {stop}", "end"]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [RuntimeError("fallo"), domain_error("linkedin", "session", source="linkedin.com")],
+    ids=["other", "session"],
+)
+def test_other_open_errors_are_not_skipped(error: Exception) -> None:
+    # Escenario 8
+    board = FakeOfferBoard({"rol": (A, B)}, failures={2: error})
+    log = FakeActivityLog()
+
+    with pytest.raises(type(error)) as raised:
+        _use_case(board, log).execute()
+
+    assert raised.value is error
+    assert log.lines() == ["start", "search", f"offer_opened {A}", "stop error", "end"]
+
+
+def test_invalid_offer_from_search_is_not_skipped() -> None:
+    # RF-06: solo `open_offer` salta.
+    error = _invalid()
+    board = FakeOfferBoard({"rol": (A,)}, failures={1: error})
+    log = FakeActivityLog()
+
+    with pytest.raises(DomainError) as raised:
+        _use_case(board, log).execute()
+
+    assert raised.value is error
+    assert board.calls == ["search rol"]
+    assert log.lines() == ["start", "search", "stop error", "end"]
+
+
+@pytest.mark.parametrize("code", ["captcha", "verification"])
+def test_board_warning_after_a_skipped_offer_keeps_what_was_read(code: str) -> None:
+    # Escenario 9
+    board = FakeOfferBoard(
+        {"rol": (A, B, C)},
+        failures={2: _invalid(), 4: domain_error("linkedin", code)},
+    )
+    log = FakeActivityLog()
+
+    result = _use_case(board, log).execute()
+
+    assert board.calls == ["search rol", f"open {A}", f"open {B}", f"open {C}"]
+    assert result == _reading(B, searches=1, offers_opened=3, stop=code)
+    assert log.lines() == [
+        "start",
+        "search",
+        f"offer_opened {A}",
+        f"offer_skipped {A}",
+        f"offer_opened {B}",
+        f"offer_opened {C}",
+        f"stop {code}",
+        "end",
+    ]
+
+
+def test_skipped_url_is_not_opened_again_in_the_run() -> None:
+    # CB-04
+    board = FakeOfferBoard({"uno": (B,), "dos": (B,)}, failures={2: _invalid()})
+    log = FakeActivityLog()
+
+    result = _use_case(board, log, _criteria(roles=("uno", "dos"))).execute()
+
+    assert board.calls == ["search uno", f"open {B}", "search dos"]
+    assert result == _reading(searches=2, offers_opened=1)
+    assert log.lines().count(f"offer_opened {B}") == 1
