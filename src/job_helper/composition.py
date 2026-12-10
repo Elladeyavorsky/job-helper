@@ -3,23 +3,27 @@
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from job_helper.application import (
     CheckProfileAndCriteria,
     LogInToLinkedIn,
     MarkOffer,
+    OfferSource,
+    ReadAndSelectLinkedInOffers,
+    ReadLinkedInOffers,
     ScoreOffers,
     SelectAndScoreOffers,
     SelectOffers,
     UnmarkOffer,
 )
 from job_helper.infrastructure.ai import OllamaOfferScorer
-from job_helper.infrastructure.browser import ChromeLinkedInSession
+from job_helper.infrastructure.browser import ChromeLinkedInSession, ChromeOfferBoard
 from job_helper.infrastructure.storage import (
     MarkdownProfileSource,
     SqliteOfferStore,
+    TextActivityLog,
     YamlCriteriaSource,
     YamlOfferSource,
 )
@@ -130,3 +134,46 @@ def build_log_in_to_linkedin(
 ) -> LogInToLinkedIn:
     """Crea el caso de uso que abre Chrome para iniciar sesión en LinkedIn."""
     return LogInToLinkedIn(session=ChromeLinkedInSession(profile_path))
+
+
+def build_read_and_select_linkedin_offers(
+    *,
+    profile_path: Path = PROFILE_PATH,
+    criteria_path: Path = CRITERIA_PATH,
+    database_path: Path = DATABASE_PATH,
+    activity_log_path: Path = ACTIVITY_LOG_PATH,
+    chrome_profile_path: Path = CHROME_PROFILE_PATH,
+    environ: Mapping[str, str] = os.environ,
+) -> ReadAndSelectLinkedInOffers:
+    """Crea el caso de uso que lee ofertas de LinkedIn y las selecciona y puntúa.
+
+    El caso de uso y la selección comparten el origen del perfil; la lectura y
+    la selección comparten los criterios y el almacén de ofertas.
+    """
+    profiles = MarkdownProfileSource(profile_path)
+    criteria = YamlCriteriaSource(criteria_path)
+    store = SqliteOfferStore(database_path)
+    settings = read_ollama_settings(environ)
+
+    def select_offers(offers: OfferSource) -> SelectAndScoreOffers:
+        return SelectAndScoreOffers(
+            profiles=profiles,
+            criteria=criteria,
+            offers=offers,
+            scorer=OllamaOfferScorer(model=settings.model, base_url=settings.base_url),
+            store=store,
+            today=date.today,
+        )
+
+    return ReadAndSelectLinkedInOffers(
+        profiles=profiles,
+        session=ChromeLinkedInSession(chrome_profile_path),
+        read_offers=ReadLinkedInOffers(
+            criteria=criteria,
+            board=ChromeOfferBoard(chrome_profile_path),
+            offers=store,
+            activity_log=TextActivityLog(activity_log_path),
+            now=datetime.now,
+        ),
+        select_offers=select_offers,
+    )

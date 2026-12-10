@@ -14,6 +14,7 @@ from job_helper.domain import Modality, Offer, OfferCard, SearchQuery, fail
 from job_helper.infrastructure.browser.chrome_profile import (
     is_login_page,
     open_chrome_context,
+    run_outside_event_loop,
 )
 from job_helper.infrastructure.browser.linkedin_search_url import search_url
 from job_helper.infrastructure.browser.linkedin_selectors import (
@@ -52,6 +53,13 @@ class ChromeOfferBoard(OfferBoard):
         self._playwright_factory = playwright_factory
 
     def search(self, query: SearchQuery) -> tuple[OfferCard, ...]:
+        return run_outside_event_loop(lambda: self._search(query))
+
+    def open_offer(self, url: str) -> Offer:
+        offer_id = _offer_id(url)
+        return run_outside_event_loop(lambda: self._open_offer(url, offer_id))
+
+    def _search(self, query: SearchQuery) -> tuple[OfferCard, ...]:
         with open_chrome_context(self._profile_path, self._playwright_factory) as ctx:
             page = ctx.new_page()
             page.goto(search_url(query))
@@ -59,8 +67,7 @@ class ChromeOfferBoard(OfferBoard):
             cards = (_read_card(card) for card in page.locator(CARD_SELECTOR).all())
             return _without_repeated_offers(card for card in cards if card is not None)
 
-    def open_offer(self, url: str) -> Offer:
-        offer_id = _offer_id(url)
+    def _open_offer(self, url: str, offer_id: str) -> Offer:
         with open_chrome_context(self._profile_path, self._playwright_factory) as ctx:
             page = ctx.new_page()
             page.goto(url)

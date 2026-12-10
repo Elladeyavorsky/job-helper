@@ -1,6 +1,10 @@
 # job-helper
 
-job-helper es una ayuda personal para la búsqueda de empleo. Hoy carga y valida el perfil y los criterios de la persona, separa las ofertas de un fichero local en aceptadas y descartadas (descarta las que no cumplen los criterios y las duplicadas) y puntúa ofertas con un modelo local de Ollama para quedarse con las que mejor encajan. Un notebook de Jupyter hace las dos cosas en una sola ejecución: puntúa solo las aceptadas y muestra las mejores, las puntuadas que quedan fuera, las descartadas y las no puntuadas. Esa ejecución guarda el estado de cada oferta en una base de datos SQLite local, reutiliza las notas que no han cambiado y descarta las ofertas que la persona marca como aplicadas o sin interés. Una lectura de LinkedIn con topes diarios y por ejecución y un registro de actividad en un fichero de texto completan el paquete; de LinkedIn, el adaptador del navegador abre la sesión y, con `ChromeOfferBoard`, busca con los filtros de la búsqueda, lee las tarjetas de la primera página y abre cada oferta para leer su detalle. El paquete Python `job_helper` tiene tres capas: dominio, aplicación e infraestructura. La presentación es el notebook de `notebooks/`, fuera del paquete, que selecciona y puntúa las ofertas, y el comando `src/job_helper/login.py` (`python -m job_helper.login`), dentro del paquete. Completan la base las plantillas del perfil, de los criterios y de las ofertas, los tests, el linter y la verificación de fronteras entre capas.
+job-helper es una ayuda personal para la búsqueda de empleo. Hoy carga y valida el perfil y los criterios de la persona, separa las ofertas de un fichero local en aceptadas y descartadas (descarta las que no cumplen los criterios y las duplicadas) y puntúa ofertas con un modelo local de Ollama para quedarse con las que mejor encajan. Un notebook de Jupyter hace las dos cosas en una sola ejecución: puntúa solo las aceptadas y muestra las mejores, las puntuadas que quedan fuera, las descartadas y las no puntuadas. Esa ejecución guarda el estado de cada oferta en una base de datos SQLite local, reutiliza las notas que no han cambiado y descarta las ofertas que la persona marca como aplicadas o sin interés.
+
+Una lectura de LinkedIn con topes diarios y por ejecución y un registro de actividad en un fichero de texto completan el paquete; de LinkedIn, el adaptador del navegador abre la sesión y, con `ChromeOfferBoard`, busca con los filtros de la búsqueda, lee las tarjetas de la primera página y abre cada oferta para leer su detalle.
+
+El paquete Python `job_helper` tiene tres capas: dominio, aplicación e infraestructura. La presentación es el notebook de `notebooks/`, fuera del paquete, que selecciona y puntúa las ofertas de `offers.yaml` o las que lee de LinkedIn, y el comando `src/job_helper/login.py` (`python -m job_helper.login`), dentro del paquete. Completan la base las plantillas del perfil, de los criterios y de las ofertas, los tests, el linter y la verificación de fronteras entre capas.
 
 ## Estado
 
@@ -8,9 +12,9 @@ Existe:
 
 - El proyecto uv con Python 3.13 y `uv.lock` versionado.
 - El dominio, con los modelos del perfil (`Profile`), los criterios (`Criteria`) y la oferta (`Offer`), la modalidad (`remote`, `hybrid` u `onsite`), la selección de ofertas (`select_offers`) con sus motivos de descarte, la puntuación de ofertas (`score_offer` y `best_offers`, con los aspectos de la rúbrica en `RubricAspect`), el reparto de las puntuadas entre las mejores y las que quedan fuera, con su motivo (`rank_offers`), el seguimiento de las ofertas guardadas (`TrackedOffer`, con su estado `OfferStatus` y su marca `OfferMark`; el emparejamiento con las ofertas del fichero, `review_offers`, y la huella de la nota, `scoring_fingerprint`), las búsquedas planificadas como parejas de rol y lugar (`SearchQuery`), la actividad en LinkedIn (los eventos del registro, `ActivityEntry` y `ActivityEvent`; los motivos de parada, `StopReason`; el recuento diario, `opened_offers_on`, y los topes de la lectura, `ReadingBudget`), la tarjeta de resultados de una búsqueda (`OfferCard`, con `discard_reason` y su motivo `DiscardReason`) y el catálogo de errores. Los criterios, la oferta y la nota de cada aspecto comprueban sus reglas al crearse.
-- La aplicación, con los casos de uso `CheckProfileAndCriteria`, `SelectOffers`, `ScoreOffers`, `SelectAndScoreOffers`, que selecciona y puntúa en una sola ejecución, `MarkOffer` y `UnmarkOffer`, que ponen y quitan la marca de una oferta guardada, `ReadLinkedInOffers`, que lee ofertas de LinkedIn sin pasar de los topes, y `LogInToLinkedIn`, que abre LinkedIn para que la persona inicie sesión, y sus ocho puertos, `ProfileSource`, `CriteriaSource`, `OfferSource`, `OfferScorer`, `OfferStore`, `ActivityLog`, `OfferBoard` y `LinkedInSession`. `OfferBoard`, el puerto que busca y abre ofertas, tiene el adaptador `ChromeOfferBoard`, que busca, lee las tarjetas y abre cada oferta para leer su detalle.
+- La aplicación, con sus casos de uso y sus ocho puertos, listados en la API pública de `job_helper.application` de [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#módulos). `OfferBoard`, el puerto que busca y abre ofertas, tiene el adaptador `ChromeOfferBoard`, que busca, lee las tarjetas y abre cada oferta para leer su detalle.
 - El adaptador `storage/`, que carga `profile.md`, `criteria.yaml` y `offers.yaml` y los valida, guarda el estado de las ofertas en SQLite (`SqliteOfferStore`) y anota la actividad en LinkedIn en un fichero de texto (`TextActivityLog`), y el adaptador `ai/`, que pide las notas de cada oferta a Ollama a través de LangChain, sin LangGraph (`OllamaOfferScorer`). El adaptador `browser/` tiene `ChromeLinkedInSession`, que abre Google Chrome con Playwright y un perfil persistente para el login en LinkedIn.
-- La raíz de composición `composition.py`, que crea cada caso de uso con sus cargadores y, los que puntúan, con el adaptador de Ollama; el que selecciona y puntúa y los que ponen y quitan la marca, con el de SQLite. Fija la ruta del registro de actividad (`ACTIVITY_LOG_PATH`) y la del perfil de Chrome (`CHROME_PROFILE_PATH`); `build_log_in_to_linkedin` crea el caso de uso del login. El que lee LinkedIn aún no tiene función que lo cree. Ver [Comprobar el perfil y los criterios](#comprobar-el-perfil-y-los-criterios), [Seleccionar las ofertas](#seleccionar-las-ofertas), [Puntuar las ofertas](#puntuar-las-ofertas), [Seleccionar y puntuar las ofertas](#seleccionar-y-puntuar-las-ofertas), [Estado guardado de las ofertas](#estado-guardado-de-las-ofertas) y [Límites del uso de LinkedIn](#límites-del-uso-de-linkedin).
+- La raíz de composición `composition.py`, que crea cada caso de uso con sus cargadores y, los que puntúan, con el adaptador de Ollama; el que selecciona y puntúa y los que ponen y quitan la marca, con el de SQLite. Fija la ruta del registro de actividad (`ACTIVITY_LOG_PATH`) y la del perfil de Chrome (`CHROME_PROFILE_PATH`); `build_log_in_to_linkedin` crea el caso de uso del login y `build_read_and_select_linkedin_offers`, el que lee LinkedIn y selecciona y puntúa lo leído, con Chrome, SQLite, el registro de actividad y Ollama. Ver [Comprobar el perfil y los criterios](#comprobar-el-perfil-y-los-criterios), [Seleccionar las ofertas](#seleccionar-las-ofertas), [Puntuar las ofertas](#puntuar-las-ofertas), [Seleccionar y puntuar las ofertas](#seleccionar-y-puntuar-las-ofertas), [Estado guardado de las ofertas](#estado-guardado-de-las-ofertas) y [Límites del uso de LinkedIn](#límites-del-uso-de-linkedin).
 - El notebook `notebooks/select_and_score_offers.ipynb` de la presentación, fuera del paquete. Ver [Usar el notebook](#usar-el-notebook).
 - El comando `job_helper.login`, que abre Chrome para iniciar sesión en LinkedIn. Ver [Iniciar sesión en LinkedIn](#iniciar-sesión-en-linkedin).
 - Las plantillas `profile.example.md`, `criteria.example.yaml` y `offers.example.yaml`, con datos inventados. Ver [Perfil y criterios](#perfil-y-criterios) y [Ofertas](#ofertas).
@@ -18,20 +22,19 @@ Existe:
 - Tests del adaptador `browser/`, que sustituyen Playwright por dobles: no abren Chrome ni LinkedIn.
 - Tests del adaptador `ai/`, que usan un modelo de chat falso de LangChain o el cliente real de Ollama con el transporte de httpx sustituido, que responde, no conecta, agota la espera o corta la respuesta sin abrir ninguna conexión. La suite pasa sin Ollama arrancado.
 - Tests que importan el paquete y sus capas, que comprueban la estructura de las plantillas y que git ignora los ficheros reales, la base de datos y el registro de actividad, y que comprueban las dependencias y los contratos de fronteras de `pyproject.toml`.
-- Tests del notebook, que lo leen sin ejecutarlo: comprueban que se guarda sin salidas y con el formato que escribe Jupyter, qué importa de `job_helper`, que carga `.env` y crea el caso de uso con la raíz de composición, que muestra el `offer_id` de cada oferta, que define `mark_offer` y `unmark_offer` y ninguna celda las llama, y que git no lo ignora.
+- Tests del notebook, que lo leen sin ejecutarlo: comprueban que se guarda sin salidas y con el formato que escribe Jupyter, qué importa de `job_helper`, que carga `.env` y crea el caso de uso con la raíz de composición, que la celda de LinkedIn crea su caso de uso con la raíz de composición y distingue `linkedin.session` y `browser.in_use`, que muestra el `offer_id` de cada oferta, que define `mark_offer` y `unmark_offer` y ninguna celda las llama, y que git no lo ignora.
 - Los contratos de import-linter que protegen las fronteras entre capas, dejan LangChain y el cliente de Ollama dentro del adaptador `ai/` y PyYAML, Pydantic y `sqlite3` fuera del dominio y la aplicación.
 
 Previsto:
 
 - Una lista diaria con las 5 ofertas de LinkedIn que mejor encajan con el perfil de la persona.
-- La lectura de ofertas con Playwright sobre Chrome (la sesión de LinkedIn y el adaptador que busca y abre ofertas ya existen; faltan la función de la raíz de composición que crea la lectura de LinkedIn y conectar esa lectura con el notebook, en el paso 10).
 
 ## Requisitos
 
 - macOS.
 - [uv](https://docs.astral.sh/uv/).
 - Python 3.13. Si no está instalado, `uv sync` lo descarga según `.python-version`.
-- Google Chrome instalado en macOS. Lo usa el login de LinkedIn; ver [Iniciar sesión en LinkedIn](#iniciar-sesión-en-linkedin).
+- Google Chrome instalado en macOS. Lo usan el login de LinkedIn y la celda de LinkedIn del notebook; ver [Iniciar sesión en LinkedIn](#iniciar-sesión-en-linkedin) y [Celda de LinkedIn](#celda-de-linkedin).
 - Ollama nativo de macOS, con el servidor arrancado y el modelo descargado (`ollama pull llama3.2`, o el modelo de `OLLAMA_MODEL`). Lo usa la puntuación de ofertas; ver [Configurar Ollama](#configurar-ollama).
 
 ## Instalación y comandos
@@ -285,7 +288,7 @@ rm data/offers.sqlite3
 
 ### Usar el notebook
 
-`notebooks/select_and_score_offers.ipynb` ejecuta `build_select_and_score_offers` y muestra su resultado. Necesita `profile.md`, `criteria.yaml` y `offers.yaml` en la raíz del repositorio y Ollama arrancado con el modelo instalado. Guarda el estado de las ofertas en `data/offers.sqlite3`, como [Estado guardado de las ofertas](#estado-guardado-de-las-ofertas). Carga `.env` de la raíz del repositorio, así que no hace falta `--env-file`, y no sustituye las variables que ya tiene el entorno del proceso. Con el kernel abierto, una variable que se añade a `.env` y que el kernel aún no tiene entra al volver a ejecutar la celda que carga `.env` y las que le siguen. Una variable ya cargada conserva su valor aunque se cambie o se borre en `.env`, hasta que se reinicia el kernel y se vuelven a ejecutar las celdas.
+`notebooks/select_and_score_offers.ipynb` selecciona y puntúa ofertas desde dos celdas: la de ficheros locales ejecuta `build_select_and_score_offers` sobre `offers.yaml` y no abre Chrome; la de LinkedIn ejecuta `build_read_and_select_linkedin_offers`, que lee las ofertas de LinkedIn (ver [Celda de LinkedIn](#celda-de-linkedin)). Las dos necesitan `profile.md` y `criteria.yaml` en la raíz del repositorio y Ollama arrancado con el modelo instalado; la de ficheros locales, además `offers.yaml`. Guarda el estado de las ofertas en `data/offers.sqlite3`, como [Estado guardado de las ofertas](#estado-guardado-de-las-ofertas). Carga `.env` de la raíz del repositorio, así que no hace falta `--env-file`, y no sustituye las variables que ya tiene el entorno del proceso. Con el kernel abierto, una variable que se añade a `.env` y que el kernel aún no tiene entra al volver a ejecutar la celda que carga `.env` y las que le siguen. Una variable ya cargada conserva su valor aunque se cambie o se borre en `.env`, hasta que se reinicia el kernel y se vuelven a ejecutar las celdas.
 
 Para abrirlo en el navegador y ejecutar sus celdas en orden:
 
@@ -293,23 +296,23 @@ Para abrirlo en el navegador y ejecutar sus celdas en orden:
 uv run jupyter lab notebooks/select_and_score_offers.ipynb
 ```
 
-Para ejecutarlo sin abrirlo, la primera línea ejecuta todas las celdas sin guardar las salidas ni mostrarlas, y falla si una celda deja subir un error; un `DomainError` no la hace fallar, porque el notebook lo captura. La segunda lo ejecuta y escribe en la terminal las celdas y sus salidas, también sin guardarlas:
+Para ejecutarlo sin abrirlo, la primera línea ejecuta todas las celdas sin guardar las salidas ni mostrarlas, y falla si una celda deja subir un error; un `DomainError` no la hace fallar, porque el notebook lo captura. Ejecutar el notebook entero también ejecuta la celda de LinkedIn: abre Chrome y gasta topes. La segunda lo ejecuta y escribe en la terminal las celdas y sus salidas, también sin guardarlas:
 
 ```sh
 uv run jupyter execute notebooks/select_and_score_offers.ipynb
 uv run jupyter nbconvert --to markdown --execute --stdout notebooks/select_and_score_offers.ipynb
 ```
 
-El notebook muestra cuatro listas con título, una por grupo del resultado, y «Lista vacía.» si un grupo no tiene ofertas. De cada oferta muestra el título, la empresa, el `offer_id` y el enlace, y además:
+Cada celda muestra cuatro listas con título, una por grupo del resultado, y «Lista vacía.» si un grupo no tiene ofertas. De cada oferta muestra el título, la empresa, el `offer_id` y el enlace, y además:
 
 - Las mejores: el total, con dos decimales, y la nota y el motivo de cada aspecto.
 - Las puntuadas que quedan fuera: el total y el motivo, `below_threshold` o `best_limit`.
 - Las descartadas: cada motivo con su detalle, si lo tiene.
 - Las no puntuadas: el código del fallo.
 
-Si la ejecución lanza `DomainError`, como un error de carga de los ficheros o un `model.*`, el notebook muestra el texto del error, sin traza, y no muestra las listas. Cualquier otro error sube con la traza de Python. El notebook no filtra, ordena ni calcula: solo carga `.env`, llama a la raíz de composición y muestra los campos del resultado.
+Si la ejecución lanza `DomainError`, como un error de carga de los ficheros o un `model.*`, la celda muestra el texto del error, sin traza, y no muestra las listas. Cualquier otro error sube con la traza de Python. El notebook no filtra, ordena ni calcula: solo carga `.env`, llama a la raíz de composición y muestra los campos del resultado.
 
-La última celda define `mark_offer(offer_id, mark)` y `unmark_offer(offer_id)`, que usan `build_mark_offer` y `build_unmark_offer` y muestran el título, la empresa, el `offer_id`, el enlace y la marca resultante, o «sin marca». Ninguna celda las llama: ejecutar el notebook entero no marca ni desmarca nada. Para marcar o desmarcar, se añade al final una celda con la llamada y el `offer_id` que muestran las listas, como `mark_offer("<offer_id>", "not_interested")`, y se ejecuta; la marca cuenta desde la siguiente ejecución de la celda que selecciona y puntúa. Si la llamada lanza `DomainError`, el notebook muestra su texto sin traza.
+La última celda define `mark_offer(offer_id, mark)` y `unmark_offer(offer_id)`, que usan `build_mark_offer` y `build_unmark_offer` y muestran el título, la empresa, el `offer_id`, el enlace y la marca resultante, o «sin marca». Ninguna celda las llama: ejecutar el notebook entero no marca ni desmarca nada. Para marcar o desmarcar, se añade al final una celda con la llamada y el `offer_id` que muestran las listas, como `mark_offer("<offer_id>", "not_interested")`, y se ejecuta; la marca cuenta desde la siguiente ejecución de una de las celdas que seleccionan y puntúan. Si la llamada lanza `DomainError`, el notebook muestra su texto sin traza.
 
 Antes de guardar el notebook en git, borra la celda añadida para marcar, o descártala con `git restore` (abajo). Si una celda llama a `mark_offer`, `unmark_offer`, `build_mark_offer` o `build_unmark_offer` fuera de las dos funciones, `uv run pytest` falla.
 
@@ -327,27 +330,42 @@ git restore notebooks/select_and_score_offers.ipynb
 
 Si un notebook de `notebooks/` se guarda con salidas o con número de ejecución, `uv run pytest` falla y nombra el notebook y la celda. También falla, y nombra el notebook, si el fichero no tiene el formato que escribe Jupyter.
 
+#### Celda de LinkedIn
+
+La celda «Desde LinkedIn» comprueba la sesión de LinkedIn, lee las ofertas de las búsquedas de `criteria.yaml` con el perfil de Chrome del proyecto, como [Límites del uso de LinkedIn](#límites-del-uso-de-linkedin), y selecciona y puntúa lo leído igual que la celda de ficheros locales. Se lanza como cualquier celda, después de la que carga `.env` y la que define las funciones que muestran las listas. Abre Chrome; la celda de ficheros locales no lo abre.
+
+Antes de las cuatro listas muestra las búsquedas y las ofertas abiertas de la ejecución, las ofertas leídas y el motivo de la parada, o «no hubo». Una lectura parada por un tope, un captcha o una verificación pasa lo leído a la selección.
+
+La celda carga `profile.md` antes de abrir Chrome: un error del perfil sale sin abrirlo ni gastar tope. Con el perfil cargado, cada oferta que abre la celda cuenta en `max_offers_opened_per_day` aunque después falle la selección o la puntuación, así que volver a ejecutarla gasta más tope del día. Ejecutar el notebook entero también ejecuta esta celda.
+
+Interrumpir la celda deja terminar la búsqueda o la apertura de oferta en curso, cierra Chrome y no empieza otra.
+
+Si la celda lanza `DomainError`, muestra su texto sin traza y, en dos casos, qué hacer:
+
+- `linkedin.session`: LinkedIn no tiene la sesión iniciada. Inicia la sesión con `uv run python -m job_helper.login` (ver [Iniciar sesión en LinkedIn](#iniciar-sesión-en-linkedin)) y vuelve a ejecutar la celda.
+- `browser.in_use`: otra ventana de Chrome usa el perfil del proyecto. Ciérrala y vuelve a ejecutar la celda.
+
 ## Iniciar sesión en LinkedIn
 
 `uv run python -m job_helper.login` abre una ventana de Google Chrome en la página de login de LinkedIn y espera. La persona escribe ahí su usuario y su contraseña; el código no lee campos ni cookies. Al cerrar la ventana, el comando termina con código 0.
 
-La sesión queda en el perfil de Chrome `data/chrome-profile/`, que git ignora (`.gitignore` deja fuera `data/`) y que se conserva entre ejecuciones: no hay que volver a iniciar sesión mientras LinkedIn la mantenga. Chrome no abre el mismo perfil dos veces, así que hay que cerrar antes cualquier ventana de Chrome que lo use. Un error de dominio sale por stderr y el comando termina con código 1.
+La sesión queda en el perfil de Chrome `data/chrome-profile/`, que git ignora (`.gitignore` deja fuera `data/`) y que se conserva entre ejecuciones: no hay que volver a iniciar sesión mientras LinkedIn la mantenga. Chrome no abre el mismo perfil dos veces, así que hay que cerrar antes cualquier ventana de Chrome que lo use; si no, el comando falla con `browser.in_use`. Un error de dominio sale por stderr y el comando termina con código 1.
 
 ## Límites del uso de LinkedIn
 
 El acuerdo de usuario de LinkedIn prohíbe automatizar su web, y la cuenta que lo haga puede quedar restringida. La lectura de ofertas sigue estos límites:
 
 - Solo lectura. El adaptador `ChromeOfferBoard` busca, lee las tarjetas de la primera página y abre cada oferta para leer su detalle, con una navegación por búsqueda y otra por oferta. El login solo abre la página de LinkedIn para que la persona escriba sus datos.
-- Pocas búsquedas y pocas ofertas por ejecución y por día, con los topes de `criteria.yaml`, y cada ejecución se lanza a mano (la raíz de composición aún no crea el caso de uso).
+- Pocas búsquedas y pocas ofertas por ejecución y por día, con los topes de `criteria.yaml`, y cada ejecución se lanza a mano desde la celda de LinkedIn del notebook.
 - Parada ante un captcha o una verificación, sin ningún intento más.
 - Sin técnicas para ocultar la automatización: sin scroll, paginación ni pausas artificiales.
 - Sin visitar perfiles de personas: el adaptador lee las tarjetas de la búsqueda y el detalle de cada oferta abierta, nunca el perfil de nadie.
 
-El caso de uso `ReadLinkedInOffers` lee las ofertas a través del puerto `OfferBoard`, que busca y abre ofertas, y anota cada paso en el registro de actividad. `ChromeOfferBoard` implementa `search`: busca con los filtros de la búsqueda planificada y devuelve las tarjetas de la primera página (identificador, título, empresa y lugar), con una sola por `offer_id`: la primera en el orden de la página. Antes comprueba la sesión, la verificación y el captcha. `open_offer` abre la oferta con una sola navegación, con las mismas comprobaciones de sesión, verificación y captcha, espera a que la página pinte la descripción y lee título (del `<title>` de la página, porque LinkedIn ya no publica `h1` ni clases estables), empresa, descripción, lugar, modalidad y tipo de contrato; lugar, modalidad y tipo de contrato quedan en `None` si la página no los muestra. Seniority y sector no se leen, porque la página no los publica, y quedan en `None`; por eso `exclusions.seniority` y `exclusions.sectors` no descartan estas ofertas. La modalidad sale de una etiqueta de la página cuyo texto entero es una de las palabras de `MODALITY_WORDS` (`remoto`, `remote`, `híbrido`, `hibrido`, `hybrid`, `presencial`, `on-site` u `onsite`), sin distinguir mayúsculas; si ninguna etiqueta es solo una de esas palabras, la modalidad es `None`, como con «Semipresencial» o «Híbrido (2 días remoto)». El sueldo y los idiomas no se leen. Si falta el identificador en la URL o un dato obligatorio (título, empresa o descripción), falla con `offer.invalid`; `ReadLinkedInOffers` salta esa oferta (ver más abajo). La raíz de composición no crea el caso de uso todavía (paso 10) y los tests lo prueban con un portal simulado.
+El caso de uso `ReadLinkedInOffers` lee las ofertas a través del puerto `OfferBoard`, que busca y abre ofertas, y anota cada paso en el registro de actividad. `ChromeOfferBoard` implementa `search`: busca con los filtros de la búsqueda planificada y devuelve las tarjetas de la primera página (identificador, título, empresa y lugar), con una sola por `offer_id`: la primera en el orden de la página. Antes comprueba la sesión, la verificación y el captcha. `open_offer` abre la oferta con una sola navegación, con las mismas comprobaciones de sesión, verificación y captcha, espera a que la página pinte la descripción y lee título (del `<title>` de la página, porque LinkedIn ya no publica `h1` ni clases estables), empresa, descripción, lugar, modalidad y tipo de contrato; lugar, modalidad y tipo de contrato quedan en `None` si la página no los muestra. Seniority y sector no se leen, porque la página no los publica, y quedan en `None`; por eso `exclusions.seniority` y `exclusions.sectors` no descartan estas ofertas. La modalidad sale de una etiqueta de la página cuyo texto entero es una de las palabras de `MODALITY_WORDS` (`remoto`, `remote`, `híbrido`, `hibrido`, `hybrid`, `presencial`, `on-site` u `onsite`), sin distinguir mayúsculas; si ninguna etiqueta es solo una de esas palabras, la modalidad es `None`, como con «Semipresencial» o «Híbrido (2 días remoto)». El sueldo y los idiomas no se leen. Si falta el identificador en la URL o un dato obligatorio (título, empresa o descripción), falla con `offer.invalid`; `ReadLinkedInOffers` salta esa oferta (ver más abajo). Los tests prueban el caso de uso con un portal simulado.
 
 ### Topes de la lectura
 
-La lectura carga `criteria.yaml` y hace las búsquedas planificadas en el orden de los criterios: por cada búsqueda de `searches`, cada rol en su orden y, por cada rol, cada lugar en su orden. Antes de abrir una tarjeta la descarta, sin anotarla ni gastar topes, si el título lleva una palabra de `exclusions.title_words` (`title_word`) o si la oferta ya está guardada (`already_saved`). Abre en orden la URL de cada tarjeta que queda. Una URL que ya abrió en la ejecución no la abre otra vez ni la cuenta; la comparación es exacta. Una búsqueda sin resultados cuenta, y la lectura sigue con la siguiente.
+La lectura carga `criteria.yaml` y hace las búsquedas planificadas en el orden de los criterios: por cada búsqueda de `searches`, cada rol en su orden y, por cada rol, cada lugar en su orden. Antes de abrir una tarjeta la descarta, sin anotarla ni gastar topes, si el título lleva una palabra de `exclusions.title_words` (`title_word`) o si la oferta ya está guardada (`already_saved`). Solo esos dos motivos descartan antes de abrir, porque la tarjeta no trae modalidad, seniority ni tipo de contrato: una oferta abierta, que ya gastó su intento, puede quedar descartada después en la selección, por ejemplo por su modalidad. Abre en orden la URL de cada tarjeta que queda. Una URL que ya abrió en la ejecución no la abre otra vez ni la cuenta; la comparación es exacta. Una búsqueda sin resultados cuenta, y la lectura sigue con la siguiente.
 
 Tres claves de `limits` en `criteria.yaml` fijan los topes:
 
@@ -409,7 +427,8 @@ Los mensajes de los errores `activity.*` y `linkedin.*` no copian ninguna línea
 | `activity.invalid` | `VALIDATION` | Un evento que se va a anotar no tiene la forma esperada: una URL en un evento que no es `offer_opened` ni `offer_skipped`, o que falta, está vacía o tiene espacios o saltos de línea, o un motivo que falta en `stop` o sobra en otro evento. | `source`: `None`. `field`: `url` o `reason`. |
 | `linkedin.captcha` | `UNAVAILABLE` | El puerto encuentra un captcha. La lectura lo convierte en la parada `captcha` y no lo deja salir. | `ChromeOfferBoard` los lanza con `source` `linkedin.com` y `field` vacío (`None`). |
 | `linkedin.verification` | `UNAVAILABLE` | El puerto encuentra una verificación. La lectura lo convierte en la parada `verification` y no lo deja salir. | `ChromeOfferBoard` los lanza con `source` `linkedin.com` y `field` vacío (`None`). |
-| `linkedin.session` | `UNAVAILABLE` | `LinkedInSession.check` o `ChromeOfferBoard.search` encuentran que LinkedIn no tiene la sesión iniciada. La lectura lo anota como `error` y lo deja subir. | `source`: `linkedin.com`. `field`: `None`. |
+| `linkedin.session` | `UNAVAILABLE` | `LinkedInSession.check` o `ChromeOfferBoard.search` encuentran que LinkedIn no tiene la sesión iniciada. La lectura lo anota como `error` y lo deja subir. La celda de LinkedIn carga `profile.md` y después comprueba la sesión, antes de leer: un error `profile.*` sube antes de esa comprobación, y si falta la sesión, el error sube sin buscar y el registro no cambia. | `source`: `linkedin.com`. `field`: `None`. |
+| `browser.in_use` | `CONFLICT` | Chrome no arranca y el perfil de Chrome tiene el bloqueo de otra instancia: otra ventana usa el perfil. Lo lanzan el login, la comprobación de la sesión y la lectura. Sin ese bloqueo, el fallo de Playwright sube sin traducir. | `source`: la ruta del perfil de Chrome. `field`: `None`. |
 
 ## Arquitectura
 

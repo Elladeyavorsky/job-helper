@@ -39,6 +39,7 @@ CODES = [
     ("linkedin", "captcha", Kind.UNAVAILABLE),
     ("linkedin", "verification", Kind.UNAVAILABLE),
     ("linkedin", "session", Kind.UNAVAILABLE),
+    ("browser", "in_use", Kind.CONFLICT),
 ]
 
 

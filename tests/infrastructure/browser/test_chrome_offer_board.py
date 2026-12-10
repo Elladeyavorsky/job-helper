@@ -1,11 +1,13 @@
 """Adaptador ChromeOfferBoard con un navegador simulado; ni Chrome ni LinkedIn."""
 
+import asyncio
 import re
 import time
 from pathlib import Path
 from typing import Any
 
 import pytest
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from job_helper.domain import (
@@ -204,6 +206,19 @@ class FakeBrowser:
 
     def __exit__(self, *exc_info: object) -> None:
         self.exited = True
+
+
+class LoopSensitiveBrowser(FakeBrowser):
+    """Como `sync_playwright()`: falla si el hilo que lo abre tiene un bucle en marcha."""
+
+    def __enter__(self) -> FakePlaywright:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return super().__enter__()
+        raise PlaywrightError(
+            "It looks like you are using Playwright Sync API inside the asyncio loop."
+        )
 
 
 def _card(
@@ -776,3 +791,23 @@ def test_open_offer_fails_with_offer_invalid_when_page_never_renders(
 
     assert raised.value.code == "offer.invalid"
     assert context.closed
+
+
+def test_search_and_open_offer_work_inside_an_event_loop(tmp_path: Path) -> None:
+    # Escenario 1: con un bucle en marcha, search y open_offer terminan igual que fuera.
+    page = FakePage(cards=[_card()], texts=FULL_TEXTS)
+    context = FakeContext(page)
+    browser = LoopSensitiveBrowser(context)
+    board = ChromeOfferBoard(tmp_path / "chrome-profile", playwright_factory=browser)
+
+    async def call_inside_loop() -> tuple[tuple[OfferCard, ...], Offer]:
+        return board.search(QUERY), board.open_offer(DETAIL_URL)
+
+    cards, offer = asyncio.run(call_inside_loop())
+
+    assert [card.offer_id for card in cards] == ["4001"]
+    assert offer.offer_id == "4001"
+    assert offer.title == "Ingeniero de datos"
+    assert _gotos(page) == [SEARCH, DETAIL_URL]
+    assert context.closed
+    assert browser.exited

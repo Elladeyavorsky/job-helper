@@ -4,6 +4,7 @@ import inspect
 import os
 from collections.abc import Callable
 from pathlib import Path
+from typing import ClassVar
 
 import httpx
 import pytest
@@ -13,10 +14,11 @@ from job_helper.application import (
     DomainError,
     LogInToLinkedIn,
     ProfileAndCriteriaCheck,
+    ReadAndSelectLinkedInOffers,
     ScoredOffers,
     SelectedAndScoredOffers,
 )
-from job_helper.domain import AspectScore, Offer, RubricAspect
+from job_helper.domain import AspectScore, Offer, OfferCard, RubricAspect
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 PROFILE_EXAMPLE = REPOSITORY_ROOT / "profile.example.md"
@@ -340,7 +342,7 @@ def test_chrome_profile_path_and_login_builder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Escenario 7 y RF-02
-    created: list[Path] = []
+    created: ClassVar[list[Path]] = []
 
     class RecordingSession:
         def __init__(self, profile_path: Path) -> None:
@@ -370,3 +372,173 @@ def test_chrome_profile_path_and_login_builder(
     composition.build_log_in_to_linkedin()
 
     assert created[-1] == composition.CHROME_PROFILE_PATH
+
+
+class RecordingChromeSession:
+    """Sesión de LinkedIn que solo anota la ruta del perfil con la que se creó."""
+
+    created: ClassVar[list[Path]] = []
+
+    def __init__(self, profile_path: Path) -> None:
+        RecordingChromeSession.created.append(profile_path)
+
+    def log_in(self) -> None:
+        raise AssertionError("la lectura no inicia sesión")
+
+    def check(self) -> None:
+        pass
+
+
+class RecordingChromeOfferBoard:
+    """Portal que anota la ruta del perfil y devuelve una tarjeta con una oferta."""
+
+    created: ClassVar[list[Path]] = []
+
+    def __init__(self, profile_path: Path) -> None:
+        RecordingChromeOfferBoard.created.append(profile_path)
+
+    def search(self, query: object) -> tuple[OfferCard, ...]:
+        return (
+            OfferCard(
+                offer_id="https://example.com/jobs/1",
+                url="https://example.com/jobs/1",
+                title="Ingeniero de datos",
+                company="Empresa",
+            ),
+        )
+
+    def open_offer(self, url: str) -> Offer:
+        return Offer(
+            offer_id=url,
+            url=url,
+            title="Ingeniero de datos",
+            company="Empresa",
+            description="Descripción",
+        )
+
+
+def test_read_and_select_linkedin_offers_wiring(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Escenario 7
+    RecordingChromeSession.created = []
+    RecordingChromeOfferBoard.created = []
+    scorer_kwargs: list[dict[str, str]] = []
+    calls: list[str] = []
+    monkeypatch.setattr(composition, "ChromeLinkedInSession", RecordingChromeSession)
+    monkeypatch.setattr(composition, "ChromeOfferBoard", RecordingChromeOfferBoard)
+    monkeypatch.setattr(
+        composition,
+        "OllamaOfferScorer",
+        lambda *, model, base_url: (
+            scorer_kwargs.append({"model": model, "base_url": base_url})
+            or FixedScorer(model=model, calls=calls)
+        ),
+    )
+    chrome_profile = tmp_path / "chrome-profile"
+    database = tmp_path / "data" / "offers.sqlite3"
+    activity_log = tmp_path / "data" / "linkedin_activity.log"
+
+    use_case = composition.build_read_and_select_linkedin_offers(
+        profile_path=PROFILE_EXAMPLE,
+        criteria_path=CRITERIA_EXAMPLE,
+        database_path=database,
+        activity_log_path=activity_log,
+        chrome_profile_path=chrome_profile,
+        environ={"OLLAMA_MODEL": "otro", "OLLAMA_BASE_URL": "http://127.0.0.1:9999"},
+    )
+    assert isinstance(use_case, ReadAndSelectLinkedInOffers)
+
+    result = use_case.execute()
+
+    assert RecordingChromeSession.created == [chrome_profile]
+    assert RecordingChromeOfferBoard.created == [chrome_profile]
+    assert activity_log.exists()
+    assert database.exists()
+    assert scorer_kwargs == [{"model": "otro", "base_url": "http://127.0.0.1:9999"}]
+    assert calls == ["https://example.com/jobs/1"]
+    assert result.offers_read == 1
+    assert result.searches >= 1
+
+
+def test_read_and_select_linkedin_offers_builder_does_not_touch_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Escenario 8 y RF-07
+    RecordingChromeSession.created = []
+    RecordingChromeOfferBoard.created = []
+    monkeypatch.setattr(composition, "ChromeLinkedInSession", RecordingChromeSession)
+    monkeypatch.setattr(composition, "ChromeOfferBoard", RecordingChromeOfferBoard)
+    parameters = inspect.signature(
+        composition.build_read_and_select_linkedin_offers
+    ).parameters
+
+    assert parameters["profile_path"].default == composition.PROFILE_PATH
+    assert parameters["criteria_path"].default == composition.CRITERIA_PATH
+    assert parameters["database_path"].default == composition.DATABASE_PATH
+    assert parameters["activity_log_path"].default == composition.ACTIVITY_LOG_PATH
+    assert parameters["chrome_profile_path"].default == composition.CHROME_PROFILE_PATH
+    assert parameters["environ"].default is os.environ
+
+    empty = tmp_path / "vacio"
+    empty.mkdir()
+    composition.build_read_and_select_linkedin_offers(
+        profile_path=empty / "profile.md",
+        criteria_path=CRITERIA_EXAMPLE,
+        database_path=empty / "data" / "offers.sqlite3",
+        activity_log_path=empty / "data" / "linkedin_activity.log",
+        chrome_profile_path=empty / "chrome-profile",
+        environ={},
+    )
+
+    assert list(empty.iterdir()) == []
+    assert RecordingChromeSession.created == [empty / "chrome-profile"]
+    assert RecordingChromeOfferBoard.created == [empty / "chrome-profile"]
+
+
+def test_read_and_select_linkedin_offers_checks_profile_before_chrome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Escenario 5
+    calls: list[str] = []
+
+    class SilentChromeSession:
+        def __init__(self, profile_path: Path) -> None:
+            pass
+
+        def log_in(self) -> None:
+            raise AssertionError("la lectura no inicia sesión")
+
+        def check(self) -> None:
+            calls.append("check")
+
+    class SilentChromeOfferBoard:
+        def __init__(self, profile_path: Path) -> None:
+            pass
+
+        def search(self, query: object) -> tuple[OfferCard, ...]:
+            calls.append("search")
+            return ()
+
+        def open_offer(self, url: str) -> Offer:
+            calls.append("open")
+            raise AssertionError("no debe abrirse ninguna oferta")
+
+    monkeypatch.setattr(composition, "ChromeLinkedInSession", SilentChromeSession)
+    monkeypatch.setattr(composition, "ChromeOfferBoard", SilentChromeOfferBoard)
+    activity_log = tmp_path / "data" / "linkedin_activity.log"
+    use_case = composition.build_read_and_select_linkedin_offers(
+        profile_path=tmp_path / "profile.md",
+        criteria_path=CRITERIA_EXAMPLE,
+        database_path=tmp_path / "data" / "offers.sqlite3",
+        activity_log_path=activity_log,
+        chrome_profile_path=tmp_path / "chrome-profile",
+        environ={},
+    )
+
+    with pytest.raises(DomainError) as caught:
+        use_case.execute()
+
+    assert caught.value.code == "profile.not_found"
+    assert calls == []
+    assert not activity_log.exists()

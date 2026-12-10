@@ -30,6 +30,10 @@ _REASONS = {
     "captcha": (Kind.UNAVAILABLE, "LinkedIn pide un captcha"),
     "verification": (Kind.UNAVAILABLE, "LinkedIn pide una verificación"),
     "session": (Kind.UNAVAILABLE, "LinkedIn no tiene la sesión iniciada"),
+    "in_use": (
+        Kind.CONFLICT,
+        "el perfil de Chrome ya está abierto en otra ventana",
+    ),
 }
 
 # Los códigos que existen: cada etiqueta con sus razones.
@@ -59,6 +63,7 @@ _CATALOG = {
     "mark": ("unknown", "invalid"),
     "activity": ("malformed", "invalid"),
     "linkedin": ("captcha", "verification", "session"),
+    "browser": ("in_use",),
 }
 
 
