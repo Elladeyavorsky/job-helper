@@ -7,16 +7,17 @@ from zipfile import ZipFile
 import httpx
 import pytest
 from docx import Document
+from pypdf import PdfReader
 from support import make_offer, make_tracked
 
 from job_helper.application import PrepareApplicationDocuments, SelectedAndScoredOffers
 from job_helper.application.offer_summaries import ScoredOfferSummary
 from job_helper.domain import DomainError, OfferOrigin, OfferStatus
+from job_helper.infrastructure.documents.application_bundle_writer import (
+    ApplicationBundleWriter,
+)
 from job_helper.infrastructure.documents.ollama_application_composer import (
     OllamaApplicationComposer,
-)
-from job_helper.infrastructure.documents.word_application_writer import (
-    WordApplicationDocumentWriter,
 )
 from job_helper.infrastructure.storage import SqliteOfferStore
 from job_helper.infrastructure.storage.markdown_curriculum_source import (
@@ -114,7 +115,7 @@ def test_drafts_only_for_the_shortlist_and_checks_keyword_evidence(
         composer=OllamaApplicationComposer(
             model="local", transport=httpx.MockTransport(respond)
         ),
-        writer=WordApplicationDocumentWriter(tmp_path / "drafts"),
+        writer=ApplicationBundleWriter(tmp_path / "drafts"),
     )
     result = use_case.execute(_selection("3", "1"), origin="linkedin")
 
@@ -125,21 +126,23 @@ def test_drafts_only_for_the_shortlist_and_checks_keyword_evidence(
     ]
     assert pair.keywords.matched == ("workflow automation", "N8N")
     assert pair.keywords.review == ("Kubernetes",)
-    resume = Document(pair.resume)
+    resume = PdfReader(pair.resume)
     letter = Document(pair.letter)
-    paragraphs = [paragraph.text for paragraph in resume.paragraphs]
-    assert paragraphs.index(
+    assert len(resume.pages) == 1
+    resume_text = resume.pages[0].extract_text()
+    assert resume_text.index(
         "Built workflow automation with n8n to validate incoming files."
-    ) < paragraphs.index("Maintained the documentation for an internal tool.")
-    assert paragraphs[0] == "Candidata Ejemplo"
-    assert resume.tables == [] and letter.tables == []
-    assert resume.sections[0].header.paragraphs[0].text == ""
+    ) < resume_text.index("Maintained the documentation for an internal tool.")
+    first_lines = resume.pages[0].extract_text(extraction_mode="layout").splitlines()
+    assert first_lines[:2] == ["Candidata Ejemplo", "candidata@example.com"]
+    assert "Candidata Ejemplocandidata@example.com" not in resume_text
+    assert letter.tables == []
     assert pair.resume.stat().st_mode & 0o777 == 0o600
     assert pair.bundle.stat().st_mode & 0o777 == 0o600
     with ZipFile(pair.bundle) as bundle:
         assert bundle.testzip() is None
-        assert set(bundle.namelist()) == {"Oferta.txt", "CV.docx", "Carta.docx"}
-        assert bundle.read("CV.docx") == pair.resume.read_bytes()
+        assert set(bundle.namelist()) == {"Oferta.txt", "CV.pdf", "Carta.docx"}
+        assert bundle.read("CV.pdf") == pair.resume.read_bytes()
         assert bundle.read("Carta.docx") == pair.letter.read_bytes()
         notice = bundle.read("Oferta.txt").decode("utf-8")
         assert notice.startswith(f"{offer.title}\n{offer.company}\n")
@@ -157,7 +160,7 @@ def test_drafts_only_for_the_shortlist_and_checks_keyword_evidence(
         "Thank you for your time,",
         "Candidata Ejemplo",
     ]
-    assert "Kubernetes" not in "\n".join(paragraphs)
+    assert "Kubernetes" not in resume_text
 
 
 def test_empty_shortlist_needs_no_curriculum_or_output(tmp_path: Path) -> None:
@@ -165,7 +168,7 @@ def test_empty_shortlist_needs_no_curriculum_or_output(tmp_path: Path) -> None:
         curriculum=MarkdownCurriculumSource(tmp_path / "absent.md"),
         offers=SqliteOfferStore(tmp_path / "offers.sqlite3"),
         composer=OllamaApplicationComposer(model="local"),
-        writer=WordApplicationDocumentWriter(tmp_path / "drafts"),
+        writer=ApplicationBundleWriter(tmp_path / "drafts"),
     )
     assert use_case.execute(_selection(), origin="linkedin").documents == ()
     assert list(tmp_path.iterdir()) == []
@@ -220,7 +223,7 @@ def test_prepares_a_saved_linkedin_offer_outside_the_shortlist(tmp_path: Path) -
         composer=OllamaApplicationComposer(
             model="local", transport=httpx.MockTransport(respond)
         ),
-        writer=WordApplicationDocumentWriter(tmp_path / "drafts"),
+        writer=ApplicationBundleWriter(tmp_path / "drafts"),
     )
 
     assert use_case.saved_linkedin_offers() == (before[0].identity,)
@@ -229,7 +232,7 @@ def test_prepares_a_saved_linkedin_offer_outside_the_shortlist(tmp_path: Path) -
     assert application.keywords.matched == ("n8n",)
     with ZipFile(application.bundle) as bundle:
         assert bundle.testzip() is None
-        assert set(bundle.namelist()) == {"Oferta.txt", "CV.docx", "Carta.docx"}
+        assert set(bundle.namelist()) == {"Oferta.txt", "CV.pdf", "Carta.docx"}
         assert offer.description in bundle.read("Oferta.txt").decode("utf-8")
     assert store.load_tracked_offers() == before
 

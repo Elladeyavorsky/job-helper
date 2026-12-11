@@ -1,4 +1,4 @@
-"""Exporta ambos borradores como documentos Word editables de texto nativo."""
+"""Guarda la oferta, el CV en PDF y la carta editable en un ZIP."""
 
 import os
 import re
@@ -15,6 +15,7 @@ from docx.shared import Inches, Mm, Pt, RGBColor
 
 from job_helper.domain import OfferIdentity, fail
 from job_helper.domain.application_documents import ApplicationDocumentDraft, Curriculum
+from job_helper.infrastructure.documents.pdf_resume import render_resume
 
 _LETTER_TEXT = {
     "en": (
@@ -36,19 +37,14 @@ _LETTER_TEXT = {
         "Merci pour votre temps,",
     ),
 }
-_CV_STYLES = {
-    "section": "Heading 1",
-    "heading": "Heading 2",
-    "body": "Normal",
-    "bullet": "List Bullet",
-}
 
 
-class WordApplicationDocumentWriter:
+class ApplicationBundleWriter:
     """Guarda los borradores y empaqueta el detalle de la oferta con ellos."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, portrait: Path | None = None) -> None:
         self._path = path
+        self._portrait = portrait
 
     def save(
         self,
@@ -58,21 +54,23 @@ class WordApplicationDocumentWriter:
         curriculum: Curriculum,
         draft: ApplicationDocumentDraft,
     ) -> tuple[Path, Path, Path]:
-        resume = _resume(curriculum)
-        letter = _letter(curriculum, draft, title=offer.title, company=offer.company)
         details = "\n".join(
             filter(None, (offer.title, offer.company, offer.location, offer.url))
         )
         offer_text = f"{details}\n\n{description.strip()}\n"
         folder = None
         try:
+            resume = render_resume(curriculum, portrait=self._portrait)
+            letter = _letter(
+                curriculum, draft, title=offer.title, company=offer.company
+            )
             self._path.mkdir(mode=0o700, parents=True, exist_ok=True)
             label = (
                 re.sub(r"[^a-zA-Z0-9_-]+", "-", offer.offer_id).strip("-_")[:40]
                 or "oferta"
             )
             folder = Path(mkdtemp(prefix=f"{label}-", dir=self._path))
-            resume_path = folder / "CV.docx"
+            resume_path = folder / "CV.pdf"
             letter_path = folder / "Carta.docx"
             bundle_path = folder / f"Candidatura-{label}.zip"
             for path, content in ((resume_path, resume), (letter_path, letter)):
@@ -97,22 +95,22 @@ def _private_file(path: Path) -> BufferedWriter:
     return os.fdopen(fd, "wb")
 
 
-def _document(*, cv: bool) -> WordDocument:
+def _document() -> WordDocument:
     document = Document()
     section = document.sections[0]
     section.page_width = Mm(210)
     section.page_height = Mm(297)
-    section.top_margin = section.bottom_margin = Inches(0.7 if cv else 1)
-    section.left_margin = section.right_margin = Inches(0.8 if cv else 1)
+    section.top_margin = section.bottom_margin = Inches(1)
+    section.left_margin = section.right_margin = Inches(1)
     for name in ("Normal", "Title", "Heading 1", "Heading 2", "List Bullet"):
         style = document.styles[name]
         style.font.name = "Times New Roman"
         style.font.color.rgb = RGBColor.from_string("000000")
-        style.font.size = Pt(11 if cv else 12)
+        style.font.size = Pt(12)
         paragraph = style.paragraph_format
         paragraph.space_before = Pt(0)
-        paragraph.space_after = Pt(3 if cv else 7)
-        paragraph.line_spacing = 1.05 if cv else 1.15
+        paragraph.space_after = Pt(7)
+        paragraph.line_spacing = 1.15
         fonts = style.element.get_or_add_rPr().get_or_add_rFonts()
         for attr in ("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"):
             fonts.attrib.pop(qn(f"w:{attr}"), None)
@@ -123,8 +121,8 @@ def _document(*, cv: bool) -> WordDocument:
     for border in title.element.xpath("./w:pPr/w:pBdr/w:bottom"):
         border.set(qn("w:val"), "nil")
     for name, size in (
-        ("Heading 1", 13 if cv else 15),
-        ("Heading 2", 11.5 if cv else 13),
+        ("Heading 1", 15),
+        ("Heading 2", 13),
     ):
         heading = document.styles[name]
         heading.font.size = Pt(size)
@@ -136,21 +134,10 @@ def _document(*, cv: bool) -> WordDocument:
     return document
 
 
-def _resume(curriculum: Curriculum) -> bytes:
-    document = _document(cv=True)
-    document.core_properties.title = "Curriculum vitae"
-    document.add_paragraph(curriculum.name, style="Title")
-    for line in curriculum.header:
-        document.add_paragraph(line)
-    for block in curriculum.blocks:
-        document.add_paragraph(block.text, style=_CV_STYLES[block.kind])
-    return _bytes(document)
-
-
 def _letter(
     curriculum: Curriculum, draft: ApplicationDocumentDraft, *, title: str, company: str
 ) -> bytes:
-    document = _document(cv=False)
+    document = _document()
     subject, greeting, opening, closing = _LETTER_TEXT[draft.language]
     document.core_properties.title = subject.format(title=title)
     document.add_paragraph(greeting)

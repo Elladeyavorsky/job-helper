@@ -24,11 +24,11 @@ from job_helper.application import (
 from job_helper.domain import fail
 from job_helper.infrastructure.browser import ChromeLinkedInSession, ChromeOfferBoard
 from job_helper.infrastructure.browser.chrome_profile import run_outside_event_loop
+from job_helper.infrastructure.documents.application_bundle_writer import (
+    ApplicationBundleWriter,
+)
 from job_helper.infrastructure.documents.ollama_application_composer import (
     OllamaApplicationComposer,
-)
-from job_helper.infrastructure.documents.word_application_writer import (
-    WordApplicationDocumentWriter,
 )
 from job_helper.infrastructure.memory import Mem0OfferMemory
 from job_helper.infrastructure.storage import (
@@ -49,6 +49,7 @@ CRITERIA_PATH = REPOSITORY_ROOT / "criteria.yaml"
 OFFERS_PATH = REPOSITORY_ROOT / "offers.yaml"
 ENV_PATH = REPOSITORY_ROOT / ".env"
 CURRICULUM_PATH = REPOSITORY_ROOT / "data" / "cv-base.md"
+CURRICULUM_PORTRAIT_PATH = REPOSITORY_ROOT / "data" / "cv-portrait.png"
 APPLICATIONS_PATH = REPOSITORY_ROOT / "output" / "candidaturas"
 DATABASE_PATH = REPOSITORY_ROOT / "data" / "offers.sqlite3"
 RUN_BLOCK_PATH = REPOSITORY_ROOT / "data" / "run-block"
@@ -230,6 +231,7 @@ def build_read_and_select_linkedin_offers(
 def build_prepare_application_documents(
     *,
     curriculum_path: Path = CURRICULUM_PATH,
+    portrait_path: Path | None = CURRICULUM_PORTRAIT_PATH,
     database_path: Path = DATABASE_PATH,
     output_path: Path = APPLICATIONS_PATH,
     environ: Mapping[str, str] = os.environ,
@@ -240,7 +242,7 @@ def build_prepare_application_documents(
         curriculum=MarkdownCurriculumSource(curriculum_path),
         offers=SqliteOfferStore(database_path),
         composer=OllamaApplicationComposer(model=model),
-        writer=WordApplicationDocumentWriter(output_path),
+        writer=ApplicationBundleWriter(output_path, portrait=portrait_path),
     )
 
 
