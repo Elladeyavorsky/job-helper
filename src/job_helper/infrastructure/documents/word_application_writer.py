@@ -2,17 +2,18 @@
 
 import os
 import re
-from io import BytesIO
+from io import BufferedWriter, BytesIO
 from pathlib import Path
 from shutil import rmtree
 from tempfile import mkdtemp
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from docx import Document
 from docx.document import Document as WordDocument
 from docx.oxml.ns import qn
 from docx.shared import Inches, Mm, Pt, RGBColor
 
-from job_helper.domain import fail
+from job_helper.domain import OfferIdentity, fail
 from job_helper.domain.application_documents import ApplicationDocumentDraft, Curriculum
 
 _LETTER_TEXT = {
@@ -44,7 +45,7 @@ _CV_STYLES = {
 
 
 class WordApplicationDocumentWriter:
-    """Guarda el par con permisos privados en una carpeta nueva por oferta."""
+    """Guarda los borradores y empaqueta el detalle de la oferta con ellos."""
 
     def __init__(self, path: Path) -> None:
         self._path = path
@@ -52,29 +53,48 @@ class WordApplicationDocumentWriter:
     def save(
         self,
         *,
-        offer_id: str,
-        title: str,
-        company: str,
+        offer: OfferIdentity,
+        description: str,
         curriculum: Curriculum,
         draft: ApplicationDocumentDraft,
-    ) -> tuple[Path, Path]:
+    ) -> tuple[Path, Path, Path]:
         resume = _resume(curriculum)
-        letter = _letter(curriculum, draft, title=title, company=company)
+        letter = _letter(curriculum, draft, title=offer.title, company=offer.company)
+        details = "\n".join(
+            filter(None, (offer.title, offer.company, offer.location, offer.url))
+        )
+        offer_text = f"{details}\n\n{description.strip()}\n"
         folder = None
         try:
             self._path.mkdir(mode=0o700, parents=True, exist_ok=True)
-            label = re.sub(r"[^a-zA-Z0-9_-]+", "-", offer_id).strip("-_")[:40]
-            folder = Path(mkdtemp(prefix=f"{label or 'oferta'}-", dir=self._path))
-            paths = (folder / "CV.docx", folder / "Carta.docx")
-            for path, content in zip(paths, (resume, letter), strict=True):
-                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-                with os.fdopen(fd, "wb") as file:
+            label = (
+                re.sub(r"[^a-zA-Z0-9_-]+", "-", offer.offer_id).strip("-_")[:40]
+                or "oferta"
+            )
+            folder = Path(mkdtemp(prefix=f"{label}-", dir=self._path))
+            resume_path = folder / "CV.docx"
+            letter_path = folder / "Carta.docx"
+            bundle_path = folder / f"Candidatura-{label}.zip"
+            for path, content in ((resume_path, resume), (letter_path, letter)):
+                with _private_file(path) as file:
                     file.write(content)
+            with (
+                _private_file(bundle_path) as file,
+                ZipFile(file, "w", ZIP_DEFLATED) as archive,
+            ):
+                archive.writestr("Oferta.txt", offer_text)
+                archive.writestr(resume_path.name, resume)
+                archive.writestr(letter_path.name, letter)
         except OSError as error:
             if folder is not None:
                 rmtree(folder, ignore_errors=True)
             fail("document", "write_failed", source=str(self._path), cause=error)
-        return paths
+        return resume_path, letter_path, bundle_path
+
+
+def _private_file(path: Path) -> BufferedWriter:
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    return os.fdopen(fd, "wb")
 
 
 def _document(*, cv: bool) -> WordDocument:

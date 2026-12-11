@@ -6,7 +6,13 @@ from typing import Protocol
 
 from job_helper.application.offer_store import OfferStore
 from job_helper.application.shortlist_result import SelectedAndScoredOffers
-from job_helper.domain import DomainError, OfferOrigin, TrackedOffer, fail
+from job_helper.domain import (
+    DomainError,
+    OfferIdentity,
+    OfferOrigin,
+    TrackedOffer,
+    fail,
+)
 from job_helper.domain.application_documents import (
     ApplicationDocumentDraft,
     Curriculum,
@@ -30,17 +36,16 @@ class ApplicationDocumentComposer(Protocol):
 
 
 class ApplicationDocumentWriter(Protocol):
-    """Escribe juntos los dos documentos de la oferta."""
+    """Guarda el CV, la carta y el ZIP que reúne ambos con la oferta."""
 
     def save(
         self,
         *,
-        offer_id: str,
-        title: str,
-        company: str,
+        offer: OfferIdentity,
+        description: str,
         curriculum: Curriculum,
         draft: ApplicationDocumentDraft,
-    ) -> tuple[Path, Path]: ...
+    ) -> tuple[Path, Path, Path]: ...
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -52,6 +57,7 @@ class PreparedDocuments:
     company: str
     resume: Path
     letter: Path
+    bundle: Path
     keywords: KeywordReview
 
 
@@ -147,10 +153,9 @@ class PrepareApplicationDocuments:
             offer_text=f"{identity.title}\n{description}",
         )
         tailored = cv.prioritize(draft.priorities, matched_keywords=review.matched)
-        resume, letter = self._writer.save(
-            offer_id=identity.offer_id,
-            title=identity.title,
-            company=identity.company,
+        resume, letter, bundle = self._writer.save(
+            offer=identity,
+            description=description,
             curriculum=tailored,
             draft=draft,
         )
@@ -160,5 +165,6 @@ class PrepareApplicationDocuments:
             company=identity.company,
             resume=resume,
             letter=letter,
+            bundle=bundle,
             keywords=review,
         )

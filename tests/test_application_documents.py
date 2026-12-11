@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from zipfile import ZipFile
 
 import httpx
 import pytest
@@ -134,6 +135,16 @@ def test_drafts_only_for_the_shortlist_and_checks_keyword_evidence(
     assert resume.tables == [] and letter.tables == []
     assert resume.sections[0].header.paragraphs[0].text == ""
     assert pair.resume.stat().st_mode & 0o777 == 0o600
+    assert pair.bundle.stat().st_mode & 0o777 == 0o600
+    with ZipFile(pair.bundle) as bundle:
+        assert bundle.testzip() is None
+        assert set(bundle.namelist()) == {"Oferta.txt", "CV.docx", "Carta.docx"}
+        assert bundle.read("CV.docx") == pair.resume.read_bytes()
+        assert bundle.read("Carta.docx") == pair.letter.read_bytes()
+        notice = bundle.read("Oferta.txt").decode("utf-8")
+        assert notice.startswith(f"{offer.title}\n{offer.company}\n")
+        assert "https://www.linkedin.com/jobs/view/1" in notice
+        assert notice.endswith(f"\n\n{offer.description}\n")
     assert [paragraph.text for paragraph in letter.paragraphs][:2] == [
         "Dear recruiting team,",
         f"I'm applying for the {offer.title} role at {offer.company}.",
