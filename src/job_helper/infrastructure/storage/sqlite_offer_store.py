@@ -1,32 +1,36 @@
 """Ofertas guardadas en una base de datos SQLite local."""
 
 import json
+import os
 import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import NoReturn
+from urllib.parse import quote, urlsplit
+
+from pydantic import ValidationError
 
 from job_helper.application import OfferStore
 from job_helper.domain import (
     AspectScore,
     DomainError,
+    Offer,
     OfferIdentity,
     OfferMark,
+    OfferOrigin,
     OfferStatus,
     RubricAspect,
     StoredScore,
     TrackedOffer,
     fail,
 )
+from job_helper.infrastructure.storage.offer_schema import OfferSnapshotSchema
 
-_SCHEMA_VERSION = 2
-# La versión 1 no tenía la columna `description`; se migra al abrirla.
-_PREVIOUS_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 3
 
-# Columnas de `tracked_offers` que escribe el adaptador, además de `id`.
-_COLUMNS = {
+_BASE_COLUMNS = {
     "offer_id": "TEXT NOT NULL",
     "url": "TEXT NOT NULL",
     "title": "TEXT NOT NULL",
@@ -36,22 +40,37 @@ _COLUMNS = {
     "mark": "TEXT",
     "first_seen": "TEXT NOT NULL",
     "last_seen": "TEXT NOT NULL",
-    "total": "REAL",
-    "aspects": "TEXT",
-    "fingerprint": "TEXT",
-    "description": "TEXT",
 }
-_PREVIOUS_COLUMNS = {name for name in _COLUMNS if name != "description"}
-_MIGRATE = (
-    "ALTER TABLE tracked_offers ADD COLUMN description TEXT",
-    f"PRAGMA user_version = {_SCHEMA_VERSION}",
-)
-
+_OLD_SCORE_COLUMNS = {"total": "REAL", "aspects": "TEXT", "fingerprint": "TEXT"}
+_OLD_COLUMNS = _BASE_COLUMNS | _OLD_SCORE_COLUMNS
+_DESCRIPTION = {"description": "TEXT"}
+_NEW_COLUMNS = {
+    "total": "INTEGER",
+    "aspects": "TEXT",
+    "origin": "TEXT NOT NULL DEFAULT 'legacy'",
+    "offer_json": "TEXT",
+}
+_COLUMNS = _BASE_COLUMNS | _DESCRIPTION | _NEW_COLUMNS
+_LEGACY_COLUMNS = {f"legacy_{name}": kind for name, kind in _OLD_SCORE_COLUMNS.items()}
+_SCHEMAS = {
+    1: _OLD_COLUMNS,
+    2: _OLD_COLUMNS | _DESCRIPTION,
+    3: _COLUMNS | _LEGACY_COLUMNS,
+}
 _CREATE_TABLE = (
     "CREATE TABLE tracked_offers (id INTEGER PRIMARY KEY, "
-    + ", ".join(f"{name} {kind}" for name, kind in _COLUMNS.items())
+    + ", ".join(f"{name} {kind}" for name, kind in _SCHEMAS[3].items())
     + ")"
 )
+_INDEX = "tracked_offers_origin_offer_id"
+_CREATE_INDEX = f"CREATE UNIQUE INDEX {_INDEX} ON tracked_offers (origin, offer_id)"
+_KNOWN_LINKEDIN_IDS = """
+    SELECT offer_id FROM tracked_offers
+    WHERE origin = 'legacy' OR (
+        origin = 'linkedin' AND status != 'discovered'
+        AND (status != 'excluded' OR offer_json IS NOT NULL)
+    )
+"""
 _SELECT = f"SELECT id, {', '.join(_COLUMNS)} FROM tracked_offers ORDER BY id"
 _INSERT = (
     f"INSERT INTO tracked_offers ({', '.join(_COLUMNS)}) "
@@ -80,32 +99,49 @@ class SqliteOfferStore(OfferStore):
         if not self._path.exists():
             return ()
         with self._connect() as connection:
-            if not self._has_table(connection):
+            if not self._prepare_schema(connection):
                 return ()
             connection.row_factory = sqlite3.Row
             return tuple(self._to_offer(row) for row in connection.execute(_SELECT))
 
+    def load_known_linkedin_ids(self) -> frozenset[str]:
+        if not self._path.exists():
+            return frozenset()
+        with self._connect() as connection:
+            if not self._prepare_schema(connection):
+                return frozenset()
+            ids = set()
+            for (offer_id,) in connection.execute(_KNOWN_LINKEDIN_IDS):
+                if not isinstance(offer_id, str):
+                    self._malformed(field="offer_id")
+                ids.add(offer_id)
+            return frozenset(ids)
+
     def save_tracked_offers(self, offers: Sequence[TrackedOffer]) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        # `with connection` confirma todo al final o lo deshace todo.
-        with self._connect() as connection, connection:
-            if not self._has_table(connection):
-                connection.execute(_CREATE_TABLE)
-                connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
-            for offer in offers:
-                statement = _INSERT if offer.key is None else _UPDATE
-                connection.execute(statement, _to_row(offer))
+        with self._connect() as connection:
+            self._prepare_schema(connection)
+            with _transaction(connection, "BEGIN IMMEDIATE"):
+                if not self._read_version(connection):
+                    connection.execute(_CREATE_TABLE)
+                    connection.execute(_CREATE_INDEX)
+                    connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+                for offer in offers:
+                    statement = _INSERT if offer.key is None else _UPDATE
+                    connection.execute(statement, _to_row(offer))
 
     def save_offer_mark(self, key: int, mark: OfferMark | None) -> None:
-        with self._connect() as connection, connection:
-            connection.execute(_UPDATE_MARK, {"id": key, "mark": _mark_value(mark)})
+        if not self._path.exists():
+            return
+        with self._connect() as connection:
+            if self._prepare_schema(connection):
+                connection.execute(_UPDATE_MARK, {"id": key, "mark": _mark_value(mark)})
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         """Abre una conexión, la cierra al salir y traduce un fichero ilegible."""
         try:
-            # Sin `autocommit=False`, crear la tabla quedaría fuera de la transacción.
-            with closing(sqlite3.connect(self._path, autocommit=False)) as connection:
+            with closing(sqlite3.connect(self._path, autocommit=True)) as connection:
                 connection.text_factory = _decode
                 yield connection
         except sqlite3.DatabaseError as error:
@@ -114,35 +150,76 @@ class SqliteOfferStore(OfferStore):
                 raise
             self._malformed(cause=error)
 
-    def _has_table(self, connection: sqlite3.Connection) -> bool:
-        """Dice si la tabla existe; falla si la base de datos no es la esperada.
-
-        Una base de datos de la versión anterior pasa a la actual.
-        """
-        [version] = connection.execute("PRAGMA user_version").fetchone()
-        if version not in (0, _PREVIOUS_SCHEMA_VERSION, _SCHEMA_VERSION):
-            self._malformed()
+    def _read_version(self, connection: sqlite3.Connection) -> int:
+        """Comprueba la versión y los tipos declarados de todas las columnas."""
+        (version,) = connection.execute("PRAGMA user_version").fetchone()
         columns = {
-            row[1] for row in connection.execute("PRAGMA table_info(tracked_offers)")
+            row[1]: row[2].upper()
+            for row in connection.execute("PRAGMA table_info(tracked_offers)")
         }
         if not columns and version == 0:
-            return False
-        if version == _PREVIOUS_SCHEMA_VERSION:
-            if columns != {"id", *_PREVIOUS_COLUMNS}:
-                self._malformed()
-            self._migrate(connection)
-        elif columns != {"id", *_COLUMNS}:
+            return 0
+        # La aplicación anterior también aceptaba un esquema v2 sin versión.
+        version = version or 2
+        expected = _SCHEMAS.get(version)
+        if expected is None or columns != {
+            "id": "INTEGER",
+            **{name: kind.split()[0] for name, kind in expected.items()},
+        }:
             self._malformed()
+        if version == _SCHEMA_VERSION:
+            indexes = connection.execute("PRAGMA index_list(tracked_offers)")
+            if not any(row[1] == _INDEX and row[2] and not row[4] for row in indexes):
+                self._malformed()
+            index_columns = connection.execute(f"PRAGMA index_info({_INDEX})")
+            if [row[2] for row in index_columns] != ["origin", "offer_id"]:
+                self._malformed()
+        return version
+
+    def _prepare_schema(self, connection: sqlite3.Connection) -> bool:
+        """Si hay una versión antigua, copia su instantánea y luego la migra."""
+        backup = None
+        try:
+            with _transaction(connection, "BEGIN"):
+                version = self._read_version(connection)
+                if version in (0, _SCHEMA_VERSION):
+                    return version != 0
+                backup = self._reserve_backup(version)
+                try:
+                    _copy_database(connection, backup)
+                except (sqlite3.Error, OSError):
+                    backup.unlink()
+                    raise
+            with _transaction(connection, "BEGIN IMMEDIATE"):
+                current = self._read_version(connection)
+                if current != _SCHEMA_VERSION:
+                    if current != version:
+                        raise ValueError("la versión cambió durante la copia")
+                    _migrate(connection, version)
+        except (sqlite3.Error, OSError, ValueError, DomainError) as error:
+            if backup is None and not isinstance(error, OSError):
+                raise
+            fail(
+                "store",
+                "migration_failed",
+                source=str(backup or self._path),
+                cause=error,
+            )
         return True
 
-    def _migrate(self, connection: sqlite3.Connection) -> None:
-        """Añade la columna y la versión nuevas en una sola transacción.
-
-        Se confirma en cuanto acaba, también al leer: antes no hay cambios.
-        """
-        with connection:
-            for statement in _MIGRATE:
-                connection.execute(statement)
+    def _reserve_backup(self, version: int) -> Path:
+        """Reserva un nombre con permisos privados sin sobrescribir otro respaldo."""
+        at = datetime.now(UTC)
+        while True:
+            stamp = at.strftime("%Y%m%dT%H%M%S")
+            path = self._path.with_name(f"{self._path.name}.v{version}-{stamp}.bak")
+            try:
+                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            except FileExistsError:
+                at += timedelta(seconds=1)
+                continue
+            os.close(fd)
+            return path
 
     def _to_offer(self, row: sqlite3.Row) -> TrackedOffer:
         return TrackedOffer(
@@ -156,11 +233,13 @@ class SqliteOfferStore(OfferStore):
                     None if row["location"] is None else self._text(row, "location")
                 ),
             ),
+            origin=self._choice(row, "origin", OfferOrigin),
             status=self._choice(row, "status", OfferStatus),
             mark=None if row["mark"] is None else self._choice(row, "mark", OfferMark),
             first_seen=self._date(row, "first_seen"),
             last_seen=self._date(row, "last_seen"),
             score=self._score(row),
+            offer=self._snapshot(row),
             description=(
                 None if row["description"] is None else self._text(row, "description")
             ),
@@ -172,7 +251,7 @@ class SqliteOfferStore(OfferStore):
             self._malformed(field=column)
         return value
 
-    def _choice[Choice: (OfferStatus, OfferMark)](
+    def _choice[Choice: (OfferStatus, OfferMark, OfferOrigin)](
         self, row: sqlite3.Row, column: str, choices: type[Choice]
     ) -> Choice:
         try:
@@ -192,16 +271,15 @@ class SqliteOfferStore(OfferStore):
         return value
 
     def _score(self, row: sqlite3.Row) -> StoredScore | None:
-        """La nota guardada; sus tres columnas van todas o ninguna."""
-        if all(row[column] is None for column in ("total", "aspects", "fingerprint")):
+        """La nota guardada; sus dos columnas van todas o ninguna."""
+        if all(row[column] is None for column in ("total", "aspects")):
             return None
         total = row["total"]
-        if not isinstance(total, int | float) or not 0 <= total <= 100:
+        if type(total) is not int or not 0 <= total <= 100:
             self._malformed(field="total")
         return StoredScore(
             aspects=self._aspects(row),
-            total=float(total),
-            fingerprint=self._text(row, "fingerprint"),
+            total=total,
         )
 
     def _aspects(self, row: sqlite3.Row) -> tuple[AspectScore, ...]:
@@ -216,10 +294,62 @@ class SqliteOfferStore(OfferStore):
             self._malformed(field="aspects")
         return aspects
 
+    def _snapshot(self, row: sqlite3.Row) -> Offer | None:
+        if row["offer_json"] is None:
+            return None
+        try:
+            snapshot = OfferSnapshotSchema.model_validate_json(
+                self._text(row, "offer_json")
+            )
+            origin = self._choice(row, "origin", OfferOrigin)
+            if snapshot.offer_id != row["offer_id"] or snapshot.url != _snapshot_url(
+                snapshot.offer_id, snapshot.url, origin
+            ):
+                self._malformed(field="offer_json")
+            return Offer(**dict(snapshot))
+        except (ValidationError, ValueError, DomainError) as error:
+            self._malformed(field="offer_json", cause=error)
+
     def _malformed(
         self, *, field: str | None = None, cause: BaseException | None = None
     ) -> NoReturn:
         fail("store", "malformed", field=field, source=str(self._path), cause=cause)
+
+
+@contextmanager
+def _transaction(connection: sqlite3.Connection, begin: str) -> Iterator[None]:
+    connection.execute(begin)
+    try:
+        yield
+        connection.execute("COMMIT")
+    except BaseException:
+        if connection.in_transaction:
+            connection.execute("ROLLBACK")
+        raise
+
+
+def _copy_database(source: sqlite3.Connection, path: Path) -> None:
+    with closing(sqlite3.connect(path)) as copy:
+        source.backup(copy)
+        if copy.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+            raise sqlite3.DatabaseError("no se pudo verificar el respaldo")
+
+
+def _migrate(connection: sqlite3.Connection, version: int) -> None:
+    if version == 1:
+        connection.execute("ALTER TABLE tracked_offers ADD COLUMN description TEXT")
+    for name in _OLD_SCORE_COLUMNS:
+        connection.execute(
+            f"ALTER TABLE tracked_offers RENAME COLUMN {name} TO legacy_{name}"
+        )
+    for name, kind in _NEW_COLUMNS.items():
+        connection.execute(f"ALTER TABLE tracked_offers ADD COLUMN {name} {kind}")
+    if connection.execute(
+        "SELECT 1 FROM tracked_offers GROUP BY origin, offer_id HAVING COUNT(*) > 1"
+    ).fetchone():
+        raise sqlite3.IntegrityError("hay identificadores de oferta duplicados")
+    connection.execute(_CREATE_INDEX)
+    connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
 
 def _decode(value: bytes) -> str | bytes:
@@ -270,6 +400,40 @@ def _to_row(offer: TrackedOffer) -> dict[str, object]:
                 for item in score.aspects
             ]
         ),
-        "fingerprint": None if score is None else score.fingerprint,
+        "origin": offer.origin.value,
+        "offer_json": _snapshot_json(offer.offer, offer.origin),
         "description": offer.description,
     }
+
+
+def _snapshot_url(offer_id: str, url: str, origin: OfferOrigin) -> str:
+    if origin is OfferOrigin.LINKEDIN:
+        return f"https://www.linkedin.com/jobs/view/{quote(offer_id, safe='')}"
+    return urlsplit(url)._replace(query="", fragment="").geturl()
+
+
+def _snapshot_json(offer: Offer | None, origin: OfferOrigin) -> str | None:
+    """Serializa solo los datos que intervienen en los filtros y la rúbrica."""
+    if offer is None:
+        return None
+    return json.dumps(
+        {
+            "offer_id": offer.offer_id,
+            "url": _snapshot_url(offer.offer_id, offer.url, origin),
+            "title": offer.title,
+            "company": offer.company,
+            "location": offer.location,
+            "description": offer.description,
+            "modality": offer.modality,
+            "seniority": offer.seniority,
+            "salary_min": offer.salary_min,
+            "salary_max": offer.salary_max,
+            "contract_type": offer.contract_type,
+            "sector": offer.sector,
+            "required_languages": offer.required_languages,
+            "company_trust_signals": offer.company_trust_signals,
+            "company_size": offer.company_size,
+        },
+        ensure_ascii=False,
+        allow_nan=False,
+    )

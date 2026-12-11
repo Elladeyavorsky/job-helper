@@ -8,7 +8,13 @@ from typing import Any
 import pytest
 import yaml
 
-from job_helper.domain import DomainError, Modality
+from job_helper.domain import (
+    CompanySizeRange,
+    CompanyTrustSignal,
+    DomainError,
+    Modality,
+    Seniority,
+)
 from job_helper.infrastructure.storage import YamlCriteriaSource
 
 EXAMPLE = Path(__file__).resolve().parents[3] / "criteria.example.yaml"
@@ -86,24 +92,27 @@ def test_loads_example_criteria() -> None:
     assert criteria.limits.max_offers_opened == 30
     assert criteria.limits.max_offers_opened_per_day == 60
     assert criteria.limits.fit_threshold == 70
-    assert criteria.preferences.modalities == (Modality.REMOTE, Modality.HYBRID)
-    assert all(type(item) is Modality for item in criteria.preferences.modalities)
+    assert criteria.preferences.desired_seniority is Seniority.MID
+    assert criteria.preferences.locations == ("Villaejemplo", "Puerto Inventado")
+    assert criteria.preferences.company_size[0] == CompanySizeRange(
+        minimum=11, maximum=50
+    )
+    assert criteria.preferences.company_trust_signals == tuple(CompanyTrustSignal)
     assert criteria.exclusions.modalities == (Modality.ONSITE,)
     assert type(criteria.exclusions.modalities[0]) is Modality
     assert criteria.preferences.salary.minimum == 30000
-    assert criteria.preferences.salary.desired == (34000, 40000)
+    assert criteria.preferences.salary.desired == 40000
     assert criteria.accepted_languages == ("español", "inglés")
-    assert len(criteria.model_guidance.penalize) == 3
     rubric = criteria.rubric
     assert (
-        rubric.role_fit,
         rubric.stack_fit,
         rubric.seniority,
         rubric.modality_and_location,
         rubric.salary,
-        rubric.company_and_sector,
-    ) == (30, 20, 15, 10, 10, 15)
-    assert criteria.rules.missing_data_does_not_penalize is True
+        rubric.company_trust,
+        rubric.company_size,
+    ) == (30, 15, 15, 15, 15, 10)
+    assert criteria.rules.missing_salary_does_not_penalize is True
     assert criteria.planned_searches() == 3
 
 
@@ -117,6 +126,22 @@ def test_loads_example_criteria() -> None:
         ),
         (("searches", 1, "modality"), "searches[1].modality"),
         (("rules",), "rules"),
+        (("preferences", "locations"), "preferences.locations"),
+        (("preferences", "desired_seniority"), "preferences.desired_seniority"),
+        (("preferences", "company_size"), "preferences.company_size"),
+        (("preferences", "company_trust_signals"), "preferences.company_trust_signals"),
+        (("exclusions", "technologies"), "exclusions.technologies"),
+        (("exclusions", "companies"), "exclusions.companies"),
+        (
+            ("exclusions", "outside_preferred_locations"),
+            "exclusions.outside_preferred_locations",
+        ),
+        (
+            ("rules", "missing_salary_does_not_penalize"),
+            "rules.missing_salary_does_not_penalize",
+        ),
+        (("rubric", "company_trust"), "rubric.company_trust"),
+        (("rubric", "company_size"), "rubric.company_size"),
     ],
 )
 def test_missing_field(tmp_path: Path, keys: Keys, field: str) -> None:
@@ -202,9 +227,6 @@ def test_unexpected_key(tmp_path: Path, keys: Keys, field: str) -> None:
         (("searches", 0, "roles", 0), 5, "searches[0].roles[0]"),
         (("preferences", "salary", "minimum"), True, "preferences.salary.minimum"),
         (("preferences", "salary", "minimum"), "1", "preferences.salary.minimum"),
-        (("preferences", "salary", "desired"), [1], "preferences.salary.desired"),
-        (("preferences", "prefers_own_product"), 1, "preferences.prefers_own_product"),
-        (("preferences", "contract_preferred"), 1, "preferences.contract_preferred"),
         (("rubric", "salary"), "10", "rubric.salary"),
         (("limits",), [], "limits"),
     ],
@@ -220,7 +242,6 @@ def test_invalid_value(tmp_path: Path, keys: Keys, value: object, field: str) ->
     ("keys", "value", "field"),
     [
         (("searches", 0, "modality"), "mixta", "searches[0].modality"),
-        (("preferences", "modalities", 1), "Remote", "preferences.modalities[1]"),
         (("exclusions", "modalities", 0), "otra", "exclusions.modalities[0]"),
         (("searches", 0, "posted_within"), "86400", "searches[0].posted_within"),
         (("searches", 0, "posted_within"), "r0", "searches[0].posted_within"),
@@ -240,14 +261,32 @@ def test_invalid_modality_or_posted_within(
 @pytest.mark.parametrize(
     ("keys", "value", "code", "field"),
     [
-        (("rubric", "role_fit"), 31, "criteria.total", "rubric"),
+        (("rubric", "stack_fit"), 31, "criteria.total", "rubric"),
         (
             ("preferences", "salary", "desired"),
-            [40000, 34000],
+            29000,
             "criteria.order",
-            "preferences.salary.desired",
+            "preferences.salary.minimum",
         ),
         (("limits", "max_searches"), 2, "criteria.budget", "searches"),
+        (
+            ("limits", "max_searches"),
+            4,
+            "criteria.limit_exceeded",
+            "limits.max_searches",
+        ),
+        (
+            ("limits", "max_offers_opened"),
+            31,
+            "criteria.limit_exceeded",
+            "limits.max_offers_opened",
+        ),
+        (
+            ("limits", "max_offers_opened_per_day"),
+            61,
+            "criteria.limit_exceeded",
+            "limits.max_offers_opened_per_day",
+        ),
         (("limits", "fit_threshold"), 101, "criteria.invalid", "limits.fit_threshold"),
         (
             ("limits", "max_offers_opened_per_day"),
@@ -470,7 +509,7 @@ def test_repeated_key_does_not_copy_value(tmp_path: Path) -> None:
             "limits.fit_threshold",
         ),
         (
-            ("  role_fit: 30\n", "  role_fit: 31\n"),
+            ("  stack_fit: 30\n", "  stack_fit: 31\n"),
             "criteria.unexpected",
             "preferences.salary.minimum",
         ),
@@ -504,3 +543,33 @@ def test_compose_failure_is_malformed(monkeypatch: pytest.MonkeyPatch) -> None:
 
     _assert_error(error, EXAMPLE, "criteria.malformed", None)
     assert error.__cause__ is failure
+
+
+@pytest.mark.parametrize(
+    ("field", "legacy"),
+    [
+        ("preferences.levels", ["junior"]),
+        ("preferences.modalities", ["remote"]),
+        ("preferences.hybrid_locations", ["Madrid"]),
+        ("preferences.salary.desired", [34000, 40000]),
+        ("preferences.company_types", []),
+        ("preferences.prefers_own_product", False),
+        ("preferences.sectors", []),
+        ("preferences.contract_preferred", "indefinido"),
+        ("preferences.contract_accepted", []),
+        ("exclusions.hybrid_outside_preferred_locations", True),
+        ("model_guidance", {"penalize": []}),
+        ("rubric.role_fit", 30),
+        ("rubric.company_and_sector", 15),
+        ("rules.missing_data_does_not_penalize", True),
+    ],
+)
+def test_outdated_keys_are_reported_before_schema_validation(
+    tmp_path: Path, field: str, legacy: object
+) -> None:
+    document = _template()
+    del document["rules"]["missing_salary_does_not_penalize"]
+    _set(tuple(field.split(".")), legacy)(document)
+
+    path = _write(tmp_path, document)
+    _assert_error(_load_error(path), path, "criteria.outdated", field)

@@ -4,7 +4,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from job_helper.domain import Modality
+from job_helper.domain import CompanyTrustSignal, Modality, Seniority
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 PostedWithin = Annotated[
@@ -43,47 +43,50 @@ class LimitsSchema(_Section):
 
 class SalaryPreferenceSchema(_Section):
     minimum: float
-    desired: Annotated[list[float], Field(min_length=2, max_length=2)]
+    desired: float
+
+
+class CompanySizeRangeSchema(_Section):
+    minimum: int
+    maximum: int
+
+
+CompanyTrustName = Annotated[CompanyTrustSignal, Field(strict=False)]
+SeniorityName = Annotated[Seniority, Field(strict=False)]
 
 
 class PreferencesSchema(_Section):
-    levels: list[Text]
-    modalities: list[ModalityName]
-    hybrid_locations: list[Text]
+    locations: list[Text]
+    desired_seniority: SeniorityName
     salary: SalaryPreferenceSchema
-    company_types: list[Text]
-    prefers_own_product: bool
-    sectors: list[Text]
-    contract_preferred: Text
-    contract_accepted: list[Text]
+    company_size: list[CompanySizeRangeSchema]
+    company_trust_signals: list[CompanyTrustName]
 
 
 class ExclusionsSchema(_Section):
     seniority: list[Text]
     modalities: list[ModalityName]
-    hybrid_outside_preferred_locations: bool
+    outside_preferred_locations: bool
     salary_below_minimum: bool
     title_words: list[Text]
     description_words: list[Text]
+    technologies: list[Text]
+    companies: list[Text]
     sectors: list[Text]
     contract_types: list[Text]
 
 
-class ModelGuidanceSchema(_Section):
-    penalize: list[Text]
-
-
 class RubricSchema(_Section):
-    role_fit: int
     stack_fit: int
     seniority: int
     modality_and_location: int
     salary: int
-    company_and_sector: int
+    company_trust: int
+    company_size: int
 
 
 class ScoringRulesSchema(_Section):
-    missing_data_does_not_penalize: bool
+    missing_salary_does_not_penalize: bool
 
 
 class CriteriaSchema(_Section):
@@ -92,6 +95,5 @@ class CriteriaSchema(_Section):
     preferences: PreferencesSchema
     exclusions: ExclusionsSchema
     accepted_languages: list[Text]
-    model_guidance: ModelGuidanceSchema
     rubric: RubricSchema
     rules: ScoringRulesSchema

@@ -4,6 +4,7 @@ from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from job_helper.infrastructure.storage.criteria_schema import (
     SCHEMA_CONFIG,
+    CompanyTrustName,
     ModalityName,
     Text,
 )
@@ -33,3 +34,11 @@ OFFERS_SCHEMA = TypeAdapter(
     list[OfferSchema],
     config=ConfigDict(strict=True, hide_input_in_errors=True),
 )
+
+
+class OfferSnapshotSchema(OfferSchema):
+    """Detalle guardado para reevaluar una oferta abierta de LinkedIn."""
+
+    required_languages: tuple[Text, ...] = ()
+    company_trust_signals: tuple[CompanyTrustName, ...] = ()
+    company_size: tuple[int, int] | None = None
