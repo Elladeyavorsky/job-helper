@@ -344,6 +344,24 @@ def test_offer_id_compares_as_text_and_takes_first_saved(change) -> None:
     assert store.offers[1] == second
 
 
+def test_listing_saved_offers_uses_the_same_record_as_marking() -> None:
+    store = FakeStore(
+        _tracked(1, "Oferta única", OfferMark.APPLIED),
+        _tracked(2, "oferta unica", OfferMark.NOT_INTERESTED),
+        _tracked(3, "Otra oferta"),
+    )
+    memory = FakeOfferMemory()
+
+    saved = MarkOffer(store=store, memory=memory).saved_offers()
+
+    assert [(item.offer_id, item.mark) for item in saved] == [
+        ("Otra oferta", None),
+        ("Oferta única", "applied"),
+    ]
+    assert store.mark_saves == []
+    assert memory.calls == []
+
+
 @pytest.mark.parametrize("change", [_mark, _unmark], ids=["mark", "unmark"])
 def test_store_error_is_raised(change) -> None:
     error = domain_error("store", "malformed")

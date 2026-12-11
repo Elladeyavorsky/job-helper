@@ -54,16 +54,16 @@ El notebook carga el `.env` de la raíz con `python-dotenv`. Las variables del p
 
 ## Usar el notebook
 
-La comprobación inicial muestra las búsquedas previstas y cuántos términos encontró en «Dominado» y «En aprendizaje». Después puedes ejecutar una de las dos celdas de selección.
+Abre el notebook y elige **Run → Run All Cells** una vez para mostrar los controles. Desde **Buscar ofertas** puedes elegir cómo revisar las ofertas.
 
-| Celda | Qué hace |
+| Botón | Qué hace |
 | --- | --- |
-| Desde los ficheros locales | Lee `offers.yaml` y vuelve a puntuar las ofertas que pasan los filtros. |
-| Desde LinkedIn | Abre Chrome, lee ofertas nuevas y evalúa las pendientes y las descartadas que conservan el detalle. Muestra las búsquedas, aperturas, lecturas y pendientes reevaluadas. |
+| Revisar archivo local | Lee `offers.yaml` y vuelve a puntuar las ofertas que pasan los filtros. |
+| Buscar en LinkedIn | Abre Chrome, lee ofertas nuevas y evalúa las pendientes y las descartadas que conservan el detalle. Muestra las búsquedas, aperturas, lecturas y pendientes reevaluadas. |
 
-Las dos celdas guardan el estado en `data/offers.sqlite3`. Muestran la shortlist de hasta cinco ofertas, las puntuadas que quedan fuera y las descartadas. Cada oferta puntuada muestra el total entero y seis notas con su motivo. La shortlist muestra las ofertas marcadas parecidas cuando la memoria está disponible. [Puntuación](docs/REFERENCIA.md#puntuación)
+Los resultados guardan el estado en `data/offers.sqlite3`. «Las mejores» muestra hasta cinco recomendaciones. Puedes desplegar el detalle de las seis notas y abrir las listas de ofertas que quedaron fuera o se descartaron. Las recomendaciones muestran ofertas marcadas parecidas cuando la memoria está disponible. [Puntuación](docs/REFERENCIA.md#puntuación)
 
-Ejecutar el notebook entero también abre Chrome. Para trabajar solo con ficheros locales, ejecuta las celdas de preparación y «Desde los ficheros locales». Antes de guardar el notebook en Git, borra sus salidas y números de ejecución.
+Chrome se abre al pulsar **Buscar en LinkedIn**. Antes de guardar el notebook en Git, borra sus salidas y números de ejecución.
 
 ```sh
 uv run jupyter nbconvert --clear-output --inplace notebooks/select_and_score_offers.ipynb
@@ -71,9 +71,7 @@ uv run jupyter nbconvert --clear-output --inplace notebooks/select_and_score_off
 
 ## Preparar candidaturas
 
-Ejecuta **Preparar candidaturas** después de la selección que quieras usar. La celda prepara un ZIP descargable por cada oferta de la shortlist. Incluye `Oferta.txt` con el enlace y la descripción, `CV.pdf` y `Carta.docx`. Los archivos se guardan en `output/candidaturas/` del proyecto o, si Jupyter se abrió desde `notebooks/`, en `notebooks/output/candidaturas/`.
-
-Para probar la descarga con una oferta ya guardada, ejecuta la primera celda del notebook y después **Preparar candidaturas**. Cuando no hay ofertas en «Las mejores», la celda muestra un desplegable con las ofertas de LinkedIn que tienen descripción. Elige una y pulsa **Generar ZIP**. La prueba se hace con el detalle local guardado.
+En **Preparar candidaturas**, elige una oferta recomendada o guardada y pulsa **Generar ZIP**. También puedes preparar todas las recomendaciones de una vez si hay varias. Cada ZIP incluye `Oferta.txt`, `CV.pdf` y `Carta.docx`. Los archivos se guardan en `output/candidaturas/` del proyecto o, si Jupyter se abrió desde `notebooks/`, en `notebooks/output/candidaturas/`.
 
 El CV base es `data/cv-base.md`. Usa un título de nivel 1 con tu nombre, líneas de contacto y secciones con párrafos y viñetas. El PDF usa tipografía Inter, encabezados verde petróleo y texto seleccionable en una columna. La foto circular se carga de `data/cv-portrait.png` cuando está disponible. Las viñetas pertinentes pasan primero dentro de su bloque y conservan sus datos y texto. El notebook muestra aparte las palabras clave respaldadas por el CV y las que merecen revisión. La evaluación del ATS depende del sistema que use cada empresa.
 
@@ -81,15 +79,7 @@ La carta se redacta con un modelo de Ollama en el equipo, en inglés, español o
 
 ## Marcar ofertas
 
-La última celda define `mark_offer(offer_id, mark)` y `unmark_offer(offer_id)`. Añade una celda con el identificador que aparece junto a la oferta y ejecuta una llamada.
-
-```python
-mark_offer("<offer_id>", "applied")
-mark_offer("<offer_id>", "not_interested")
-unmark_offer("<offer_id>")
-```
-
-La marca excluye la oferta en los dos flujos a partir de la próxima ejecución. Al quitarla, la oferta vuelve a seguir las reglas de su estado y origen. [Marcas](docs/REFERENCIA.md#marcas)
+En **Marcar ofertas**, elige una oferta guardada y pulsa **Ya apliqué**, **No me interesa** o **Quitar marca**. El desplegable muestra la marca actual y se actualiza al guardarla. La marca excluye la oferta de futuras recomendaciones en los dos flujos. [Marcas](docs/REFERENCIA.md#marcas)
 
 ## LinkedIn
 
@@ -101,7 +91,7 @@ La marca excluye la oferta en los dos flujos a partir de la próxima ejecución.
 
 La lectura aplica los topes de `criteria.yaml`, con un máximo de 3 búsquedas por ejecución, 30 aperturas por ejecución y 60 al día. Lee resultados con desplazamientos acotados de rueda y abre los detalles de las ofertas elegibles. Los selectores dependen del idioma y de la interfaz que sirva LinkedIn. [Lectura de LinkedIn](docs/REFERENCIA.md#lectura-de-linkedin)
 
-Si aparece un captcha, un aviso de restricción u otra señal de riesgo, la lectura se detiene, crea `data/run-block` y guarda lo que alcanzó a leer. Los errores `linkedin.risk` y `run.blocked` se resuelven revisando primero LinkedIn con el perfil del proyecto. Si se cerró la sesión, vuelve a iniciarla. Una vez resuelta la incidencia, borra `data/run-block` y vuelve a ejecutar la celda. [Señales de riesgo](docs/REFERENCIA.md#señales-de-riesgo-y-desbloqueo)
+Si aparece un captcha, un aviso de restricción u otra señal de riesgo, la lectura se detiene, crea `data/run-block` y guarda lo que alcanzó a leer. Los errores `linkedin.risk` y `run.blocked` se resuelven revisando primero LinkedIn con el perfil del proyecto. Si se cerró la sesión, vuelve a iniciarla. Una vez resuelta la incidencia, borra `data/run-block` y vuelve a pulsar **Buscar en LinkedIn**. [Señales de riesgo](docs/REFERENCIA.md#señales-de-riesgo-y-desbloqueo)
 
 ## Privacidad
 

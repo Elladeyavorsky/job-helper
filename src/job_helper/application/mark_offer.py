@@ -11,6 +11,7 @@ from job_helper.domain import (
     find_by_offer_id,
     marked_offer,
 )
+from job_helper.domain.text_match import normalize
 
 
 class MarkOffer:
@@ -23,6 +24,15 @@ class MarkOffer:
     def __init__(self, *, store: OfferStore, memory: OfferMemory) -> None:
         self._store = store
         self._memory = memory
+
+    def saved_offers(self) -> tuple[OfferMarkSummary, ...]:
+        """Lee del historial la primera oferta de cada identificador y su marca."""
+        summaries: dict[str, OfferMarkSummary] = {}
+        for tracked in self._store.load_tracked_offers():
+            key = normalize(tracked.identity.offer_id)
+            if key not in summaries:
+                summaries[key] = summarize_mark(tracked, memory_updated=True)
+        return tuple(reversed(summaries.values()))
 
     def execute(self, *, offer_id: str, mark: str) -> OfferMarkSummary:
         try:
