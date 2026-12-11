@@ -3,6 +3,7 @@
 from dataclasses import FrozenInstanceError, asdict
 
 import pytest
+from support import make_criteria
 
 from job_helper.application import (
     CriteriaSource,
@@ -13,69 +14,9 @@ from job_helper.application import (
     SelectedOffers,
     SelectOffers,
 )
-from job_helper.domain import (
-    Criteria,
-    Exclusions,
-    Limits,
-    Modality,
-    ModelGuidance,
-    Offer,
-    Preferences,
-    Rubric,
-    SalaryPreference,
-    ScoringRules,
-    Search,
-    domain_error,
-)
+from job_helper.domain import Criteria, Offer, domain_error
 
-CRITERIA = Criteria(
-    searches=(
-        Search(
-            roles=("rol",),
-            locations=("lugar",),
-            modality=Modality.REMOTE,
-            posted_within="r86400",
-        ),
-    ),
-    limits=Limits(
-        max_searches=1,
-        max_offers_opened=1,
-        max_offers_opened_per_day=1,
-        fit_threshold=70,
-    ),
-    preferences=Preferences(
-        levels=(),
-        modalities=(),
-        hybrid_locations=(),
-        salary=SalaryPreference(minimum=30000, desired=(35000, 40000)),
-        company_types=(),
-        prefers_own_product=True,
-        sectors=(),
-        contract_preferred="indefinido",
-        contract_accepted=(),
-    ),
-    exclusions=Exclusions(
-        seniority=(),
-        modalities=(),
-        hybrid_outside_preferred_locations=False,
-        salary_below_minimum=True,
-        title_words=("Java",),
-        description_words=(),
-        sectors=(),
-        contract_types=(),
-    ),
-    accepted_languages=("español",),
-    model_guidance=ModelGuidance(penalize=()),
-    rubric=Rubric(
-        role_fit=30,
-        stack_fit=20,
-        seniority=15,
-        modality_and_location=10,
-        salary=10,
-        company_and_sector=15,
-    ),
-    rules=ScoringRules(missing_data_does_not_penalize=True),
-)
+CRITERIA = make_criteria(**{"exclusions.title_words": ("Java",)})
 
 
 def _offer(name: str, **changes: object) -> Offer:
@@ -153,9 +94,9 @@ def test_returns_accepted_and_rejected_in_source_order() -> None:
             _identification("c", "Java")
             | {
                 "rejections": (
-                    {"reason": "salary", "detail": None},
                     {"reason": "title_word", "detail": "Java"},
                     {"reason": "language", "detail": "alemán"},
+                    {"reason": "salary", "detail": None},
                 )
             },
             _identification("d")

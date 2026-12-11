@@ -23,6 +23,7 @@ from job_helper.domain import (
     Offer,
     OfferIdentity,
     OfferMark,
+    OfferOrigin,
     OfferStatus,
     RubricAspect,
     SimilarOffer,
@@ -44,6 +45,7 @@ def _tracked(
             company=f"Empresa {key}",
             location=None,
         ),
+        "origin": OfferOrigin.LOCAL,
         "status": OfferStatus.SCORED,
         "mark": mark,
         "first_seen": date(2026, 1, 10),
@@ -51,10 +53,9 @@ def _tracked(
         "description": "descripción",
         "score": StoredScore(
             aspects=(
-                AspectScore(aspect=RubricAspect.ROLE_FIT, score=80, reason="motivo"),
+                AspectScore(aspect=RubricAspect.STACK_FIT, score=80, reason="motivo"),
             ),
-            total=80.0,
-            fingerprint="huella",
+            total=80,
         ),
     }
     return TrackedOffer(**data | changes)

@@ -5,8 +5,10 @@ from dataclasses import dataclass
 from job_helper.domain import (
     LeftOutOffer,
     Offer,
+    OfferCard,
     Rejection,
     ScoredOffer,
+    SimilarOffer,
     TrackedOffer,
 )
 
@@ -40,15 +42,26 @@ class AspectScoreSummary:
 
 
 @dataclass(frozen=True, kw_only=True)
+class SimilarOfferSummary:
+    """Oferta marcada parecida, con su marca; solo informa, no cambia la nota."""
+
+    offer_id: str
+    title: str
+    company: str
+    mark: str
+
+
+@dataclass(frozen=True, kw_only=True)
 class ScoredOfferSummary:
-    """Identificación de una oferta puntuada, su total y sus notas."""
+    """Identificación de una oferta puntuada, su total, sus notas y sus parecidas."""
 
     offer_id: str
     url: str
     title: str
     company: str
-    total: float
+    total: int
     aspects: tuple[AspectScoreSummary, ...]
+    similar: tuple[SimilarOfferSummary, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -59,20 +72,9 @@ class LeftOutOfferSummary:
     url: str
     title: str
     company: str
-    total: float
+    total: int
     aspects: tuple[AspectScoreSummary, ...]
     reason: str
-
-
-@dataclass(frozen=True, kw_only=True)
-class UnscoredOfferSummary:
-    """Identificación de una oferta sin puntuar y el código del último fallo."""
-
-    offer_id: str
-    url: str
-    title: str
-    company: str
-    code: str
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -106,7 +108,9 @@ def summarize_offer(
     )
 
 
-def summarize_scored(scored: ScoredOffer) -> ScoredOfferSummary:
+def summarize_scored(
+    scored: ScoredOffer, similar: tuple[SimilarOffer, ...] = ()
+) -> ScoredOfferSummary:
     return ScoredOfferSummary(
         offer_id=scored.offer.offer_id,
         url=scored.offer.url,
@@ -114,6 +118,7 @@ def summarize_scored(scored: ScoredOffer) -> ScoredOfferSummary:
         company=scored.offer.company,
         total=scored.total,
         aspects=_summarize_aspects(scored),
+        similar=tuple(summarize_similar(item) for item in similar),
     )
 
 
@@ -130,13 +135,27 @@ def summarize_left_out(left_out: LeftOutOffer) -> LeftOutOfferSummary:
     )
 
 
-def summarize_unscored(offer: Offer, code: str) -> UnscoredOfferSummary:
-    return UnscoredOfferSummary(
-        offer_id=offer.offer_id,
-        url=offer.url,
-        title=offer.title,
-        company=offer.company,
-        code=code,
+def summarize_card(
+    card: OfferCard, rejections: tuple[Rejection, ...] = ()
+) -> OfferSummary:
+    return OfferSummary(
+        offer_id=card.offer_id,
+        url=card.url,
+        title=card.title,
+        company=card.company,
+        rejections=tuple(
+            RejectionSummary(reason=rejection.reason.value, detail=rejection.detail)
+            for rejection in rejections
+        ),
+    )
+
+
+def summarize_similar(similar: SimilarOffer) -> SimilarOfferSummary:
+    return SimilarOfferSummary(
+        offer_id=similar.offer_id,
+        title=similar.title,
+        company=similar.company,
+        mark=similar.mark.value,
     )
 
 

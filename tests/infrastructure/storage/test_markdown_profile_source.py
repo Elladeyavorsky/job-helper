@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from job_helper.domain import DomainError
+from job_helper.domain import DomainError, ProfileTerms, profile_terms
 from job_helper.infrastructure.storage import MarkdownProfileSource
 
 EXAMPLE = Path(__file__).resolve().parents[3] / "profile.example.md"
@@ -263,3 +263,12 @@ def test_decode_error_does_not_carry_profile(tmp_path: Path) -> None:
     cause = error.__cause__
     assert (cause.encoding, cause.reason) == ("utf-8", "invalid start byte")
     assert cause.position == path.read_bytes().index(b"\xff")
+
+
+def test_example_profile_terms() -> None:
+    root = Path(__file__).resolve().parents[3]
+    profile = MarkdownProfileSource(root / "profile.example.md").load_profile()
+    assert profile_terms(profile) == ProfileTerms(
+        dominated=("python", "sql", "postgresql", "git", "pytest"),
+        learning=("docker", "typescript", "integración de modelos de lenguaje"),
+    )
