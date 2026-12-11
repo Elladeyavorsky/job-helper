@@ -73,6 +73,8 @@ uv run jupyter nbconvert --clear-output --inplace notebooks/select_and_score_off
 
 Ejecuta **Preparar candidaturas** después de la selección que quieras usar. La celda prepara un ZIP descargable por cada oferta de la shortlist. Incluye la oferta con su enlace y descripción guardada en SQLite, el CV y la carta de motivación en Word. Los archivos quedan en `output/candidaturas/`.
 
+Para probar la descarga con una oferta ya guardada, ejecuta la primera celda del notebook y después **Preparar candidaturas**. Cuando no hay ofertas en «Las mejores», la celda muestra un desplegable con las ofertas de LinkedIn que tienen descripción. Elige una y pulsa **Generar ZIP**. La prueba se hace con el detalle local guardado.
+
 El CV base es `data/cv-base.md`. Usa un título de nivel 1 con tu nombre, líneas de contacto y secciones con párrafos y viñetas. El CV adaptado usa una columna y encabezados de Word. Prioriza las viñetas pertinentes dentro de cada bloque conservando sus datos y texto. El notebook muestra aparte las palabras clave de la oferta respaldadas literalmente por el CV y las que merecen revisión. Esa revisión mide coincidencias de texto, mientras que la evaluación del ATS depende del sistema de la empresa.
 
 La carta se redacta con un modelo de Ollama en el equipo, en inglés, español o francés según la oferta. Para esta celda hace falta Ollama escuchando en `127.0.0.1:11434` y un modelo local. Usa `llama3.2` por defecto. Puedes elegir otro modelo local instalado con `OLLAMA_APPLICATION_MODEL`. Lee ambos borradores antes de usarlos para aplicar.

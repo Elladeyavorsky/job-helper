@@ -1,4 +1,4 @@
-"""Prepara dos borradores por cada oferta recomendada de una selección."""
+"""Prepara los borradores de una selección o de una oferta guardada."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -79,7 +79,7 @@ class PreparedApplications:
 
 
 class PrepareApplicationDocuments:
-    """Usa el detalle de SQLite para preparar los borradores de la shortlist."""
+    """Usa el detalle guardado para preparar los documentos."""
 
     def __init__(
         self,
@@ -104,11 +104,7 @@ class PrepareApplicationDocuments:
         except ValueError as error:
             fail("document", "invalid", field="origin", cause=error)
         curriculum = self._curriculum.load_curriculum()
-        offers = {
-            row.identity.offer_id: row
-            for row in self._offers.load_tracked_offers()
-            if row.origin is offer_origin
-        }
+        offers = self._offers_by_id(offer_origin)
         documents: list[PreparedDocuments] = []
         failures: list[ApplicationDocumentFailure] = []
         unavailable: DomainError | None = None
@@ -134,12 +130,33 @@ class PrepareApplicationDocuments:
             documents=tuple(documents), failures=tuple(failures)
         )
 
+    def saved_linkedin_offers(self) -> tuple[OfferIdentity, ...]:
+        """Ofertas de LinkedIn con descripción, de la última guardada a la primera."""
+        offers = self._offers_by_id(OfferOrigin.LINKEDIN)
+        return tuple(
+            row.identity
+            for row in reversed(offers.values())
+            if _description(row).strip()
+        )
+
+    def execute_saved_linkedin_offer(self, offer_id: str) -> PreparedDocuments:
+        """Genera una candidatura para la oferta guardada que eligió la persona."""
+        row = self._offers_by_id(OfferOrigin.LINKEDIN).get(offer_id)
+        if row is None:
+            fail("document", "missing", field="offer")
+        return self._prepare(self._curriculum.load_curriculum(), row)
+
+    def _offers_by_id(self, origin: OfferOrigin) -> dict[str, TrackedOffer]:
+        return {
+            row.identity.offer_id: row
+            for row in self._offers.load_tracked_offers()
+            if row.origin is origin
+        }
+
     def _prepare(self, cv: Curriculum, row: TrackedOffer) -> PreparedDocuments:
         identity = row.identity
-        description = (
-            row.offer.description if row.offer is not None else row.description
-        )
-        if not description or not description.strip():
+        description = _description(row)
+        if not description.strip():
             fail("document", "missing", field="description")
         draft = self._composer.draft(
             curriculum=cv,
@@ -168,3 +185,7 @@ class PrepareApplicationDocuments:
             bundle=bundle,
             keywords=review,
         )
+
+
+def _description(row: TrackedOffer) -> str:
+    return row.offer.description if row.offer is not None else row.description or ""

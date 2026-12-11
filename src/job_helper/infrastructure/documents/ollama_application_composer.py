@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
-from job_helper.domain import fail
+from job_helper.domain import DomainError, fail
 from job_helper.domain.application_documents import ApplicationDocumentDraft, Curriculum
 
 _URL = "http://127.0.0.1:11434/api/chat"
@@ -166,30 +166,42 @@ class OllamaApplicationComposer:
                 follow_redirects=False,
                 timeout=120,
             ) as client:
-                response = client.post(_URL, json=payload)
-                response.raise_for_status()
+                try:
+                    return _request_draft(client, payload, language)
+                except DomainError as error:
+                    if error.code != "document.invalid":
+                        raise
+                    # El modelo puede devolver un párrafo incompleto en el primer intento.
+                    return _request_draft(client, payload, language)
         except httpx.HTTPError as error:
             fail("document", "unreachable", source=model, cause=error)
-        try:
-            content = response.json()["message"]["content"]
-            result = _Response.model_validate_json(content)
-        except (KeyError, TypeError, ValueError, ValidationError) as error:
-            fail("document", "invalid", field="response", cause=error)
-        paragraphs = tuple(
-            _letter_paragraph(paragraph)
-            for paragraph in (result.opening, result.example, result.closing)
-        )
-        if (
-            result.language != language
-            or len({paragraph.casefold() for paragraph in paragraphs}) != 3
-        ):
-            fail("document", "invalid", field="letter")
-        return ApplicationDocumentDraft(
-            priorities=tuple(dict.fromkeys(result.priorities)),
-            language=result.language,
-            paragraphs=paragraphs,
-            keywords=tuple(result.keywords),
-        )
+
+
+def _request_draft(
+    client: httpx.Client, payload: dict, language: str
+) -> ApplicationDocumentDraft:
+    response = client.post(_URL, json=payload)
+    response.raise_for_status()
+    try:
+        content = response.json()["message"]["content"]
+        result = _Response.model_validate_json(content)
+    except (KeyError, TypeError, ValueError, ValidationError) as error:
+        fail("document", "invalid", field="response", cause=error)
+    paragraphs = tuple(
+        _letter_paragraph(paragraph)
+        for paragraph in (result.opening, result.example, result.closing)
+    )
+    if (
+        result.language != language
+        or len({part.casefold() for part in paragraphs}) != 3
+    ):
+        fail("document", "invalid", field="letter")
+    return ApplicationDocumentDraft(
+        priorities=tuple(dict.fromkeys(result.priorities)),
+        language=result.language,
+        paragraphs=paragraphs,
+        keywords=tuple(result.keywords),
+    )
 
 
 def _letter_paragraph(text: str) -> str:

@@ -11,7 +11,7 @@ from support import make_offer, make_tracked
 
 from job_helper.application import PrepareApplicationDocuments, SelectedAndScoredOffers
 from job_helper.application.offer_summaries import ScoredOfferSummary
-from job_helper.domain import DomainError, OfferOrigin
+from job_helper.domain import DomainError, OfferOrigin, OfferStatus
 from job_helper.infrastructure.documents.ollama_application_composer import (
     OllamaApplicationComposer,
 )
@@ -169,6 +169,69 @@ def test_empty_shortlist_needs_no_curriculum_or_output(tmp_path: Path) -> None:
     )
     assert use_case.execute(_selection(), origin="linkedin").documents == ()
     assert list(tmp_path.iterdir()) == []
+
+
+def test_prepares_a_saved_linkedin_offer_outside_the_shortlist(tmp_path: Path) -> None:
+    base = tmp_path / "cv.md"
+    base.write_text(CV, encoding="utf-8")
+    store = SqliteOfferStore(tmp_path / "offers.sqlite3")
+    offer = make_offer("1", description="Automate file validation with n8n.")
+    store.save_tracked_offers(
+        (
+            make_tracked("1", key=None, offer=offer, status=OfferStatus.EXCLUDED),
+            make_tracked(
+                "2", key=None, status=OfferStatus.DISCOVERED, description=None
+            ),
+            make_tracked("3", key=None, with_offer=True, origin=OfferOrigin.LOCAL),
+        )
+    )
+    before = store.load_tracked_offers()
+    attempts = 0
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        messages = json.loads(request.content)["messages"]
+        assert (
+            json.loads(messages[1]["content"])["oferta"]["detalle"] == offer.description
+        )
+        opening = "I start by understanding how the team validates files"
+        return httpx.Response(
+            200,
+            json={
+                "message": {
+                    "content": json.dumps(
+                        {
+                            "priorities": [],
+                            "language": "en",
+                            "opening": opening + ("." if attempts == 2 else ""),
+                            "example": "I built an n8n workflow to validate incoming files.",
+                            "closing": "I would welcome a conversation about the file intake requirements.",
+                            "keywords": ["n8n"],
+                        }
+                    )
+                }
+            },
+        )
+
+    use_case = PrepareApplicationDocuments(
+        curriculum=MarkdownCurriculumSource(base),
+        offers=store,
+        composer=OllamaApplicationComposer(
+            model="local", transport=httpx.MockTransport(respond)
+        ),
+        writer=WordApplicationDocumentWriter(tmp_path / "drafts"),
+    )
+
+    assert use_case.saved_linkedin_offers() == (before[0].identity,)
+    application = use_case.execute_saved_linkedin_offer("1")
+    assert attempts == 2
+    assert application.keywords.matched == ("n8n",)
+    with ZipFile(application.bundle) as bundle:
+        assert bundle.testzip() is None
+        assert set(bundle.namelist()) == {"Oferta.txt", "CV.docx", "Carta.docx"}
+        assert offer.description in bundle.read("Oferta.txt").decode("utf-8")
+    assert store.load_tracked_offers() == before
 
 
 def test_curriculum_rejects_an_invalid_priority(tmp_path: Path) -> None:
