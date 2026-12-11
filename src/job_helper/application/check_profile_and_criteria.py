@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from job_helper.application.criteria_source import CriteriaSource
 from job_helper.application.profile_source import ProfileSource
+from job_helper.domain import profile_terms
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -12,6 +13,8 @@ class ProfileAndCriteriaCheck:
 
     planned_searches: int
     max_searches: int
+    dominated_terms: int
+    learning_terms: int
 
 
 class CheckProfileAndCriteria:
@@ -22,9 +25,11 @@ class CheckProfileAndCriteria:
         self._criteria = criteria
 
     def execute(self) -> ProfileAndCriteriaCheck:
-        self._profiles.load_profile()
+        terms = profile_terms(self._profiles.load_profile())
         criteria = self._criteria.load_criteria()
         return ProfileAndCriteriaCheck(
             planned_searches=criteria.planned_searches(),
             max_searches=criteria.limits.max_searches,
+            dominated_terms=len(terms.dominated),
+            learning_terms=len(terms.learning),
         )

@@ -15,6 +15,8 @@ searches:
     # Antigüedad máxima de la oferta, como valor del parámetro f_TPR de LinkedIn:
     # r86400 son las últimas 24 horas (f_TPR=r86400).
     posted_within: r86400
+    # Tope opcional de aperturas por ubicación de esta búsqueda.
+    # max_offers_opened: 2
   # Puestos que se buscan.
   - roles:
       - Backend Developer
@@ -29,8 +31,7 @@ searches:
 
 # Topes de cada ejecución y tope diario.
 limits:
-  # Número máximo de búsquedas. Cada pareja de rol y lugar de searches cuenta
-  # como una: una búsqueda con R roles y L lugares gasta R × L.
+  # Cada lugar cuenta como una búsqueda. Los roles del mismo lugar se unen con OR.
   max_searches: 3
   # Número máximo de ofertas que se abren.
   max_offers_opened: 30
@@ -39,109 +40,83 @@ limits:
   max_offers_opened_per_day: 60
   # Puntuación mínima, sobre 100, para considerar que una oferta encaja.
   fit_threshold: 70
+  # Umbral técnico adicional y opcional para híbridas.
+  # hybrid_stack_threshold: 70
 
 # Preferencias con las que se puntúa una oferta.
 preferences:
-  # Niveles de experiencia que interesan.
-  levels:
-    - junior
-    - mid
-  # Modalidades por orden de preferencia: la primera es la preferida.
-  modalities:
-    - remote
-    - hybrid
-  # Lugares en los que se acepta un puesto híbrido.
-  hybrid_locations:
+  # Lugares que suman puntos y se usan en la exclusión por ubicación.
+  locations:
     - Villaejemplo
     - Puerto Inventado
+  # Lugares que suman puntos solo en remoto. Ejemplo: ["Europe"].
+  remote_locations: []
+  # Un solo nivel de experiencia. Valores admitidos: junior, mid, senior.
+  desired_seniority: mid
   # Salario en euros brutos al año.
   salary:
-    # Salario mínimo aceptable.
     minimum: 30000
-    # Rango deseado: de menor a mayor.
-    desired:
-      - 34000
-      - 40000
-  # Tipos de empresa que interesan.
-  company_types:
-    - startup
-    - empresa de producto
-  # Indica si se prefiere trabajar en un producto propio de la empresa.
-  prefers_own_product: true
-  # Sectores que interesan.
-  sectors:
-    - educación
-    - salud
-  # Tipo de contrato preferido.
-  contract_preferred: indefinido
-  # Tipos de contrato que se aceptan.
-  contract_accepted:
-    - indefinido
-    - temporal
+    desired: 40000
+  # Rangos de empleados que interesan, con los extremos incluidos.
+  company_size:
+    - minimum: 11
+      maximum: 50
+    - minimum: 51
+      maximum: 200
+  # Señales de la empresa que suman puntos al aparecer en el detalle.
+  company_trust_signals:
+    - verified_page
+    - employee_count
+    - company_age
+    - recruitment_agency_or_consultancy
+    - repost
 
-# Filtros de descarte: una sola coincidencia descarta la oferta antes de que
-# llegue al modelo.
+# Filtros de descarte. Se aplica cualquiera que coincida.
 exclusions:
-  # Niveles de experiencia que descartan.
   seniority:
     - senior
     - lead
     - principal
-  # Modalidades que descartan.
   modalities:
     - onsite
-  # Si es true, descarta un puesto híbrido fuera de preferences.hybrid_locations.
-  hybrid_outside_preferred_locations: true
-  # Si es true, descarta la oferta cuando el salario máximo publicado es menor
-  # que preferences.salary.minimum.
+  # Exige una modalidad publicada cuando se activa esta opción.
+  require_known_modality: false
+  # Usa locations para híbridas y presenciales. En remoto, solo filtra si
+  # remote_locations está configurado.
+  outside_preferred_locations: true
+  # Si se publica el máximo, lo compara con preferences.salary.minimum.
   salary_below_minimum: true
-  # Palabras que descartan si aparecen en el título.
   title_words:
     - senior
     - lead
     - manager
-  # Palabras o expresiones que descartan si aparecen en la descripción.
   description_words:
     - disponibilidad 24/7
     - a comisión
-  # Sectores que descartan.
+  # Tecnologías que descartan por título o descripción.
+  technologies: []
+  # Nombres de empresa que descartan.
+  companies: []
   sectors:
     - apuestas
-  # Tipos de contrato que descartan.
   contract_types:
     - prácticas
     - por obra
 
-# Idiomas aceptados. Si una oferta exige un idioma fuera de esta lista, se
-# descarta; un idioma que solo se valora no descarta.
+# Idiomas permitidos en el texto y en la lista de idiomas requeridos de offers.yaml.
 accepted_languages:
   - español
   - inglés
 
-# Indicaciones en texto para el modelo que puntúa.
-model_guidance:
-  # Matices que restan puntos y no descartan por sí solos.
-  penalize:
-    - Consultoría o subcontratación con cambio frecuente de cliente.
-    - La oferta pide muchos más años de experiencia de los que indica su nivel.
-    - La descripción no explica qué hace el equipo ni el producto.
-
-# Peso de cada aspecto en la puntuación. Los pesos suman 100.
+# Los seis pesos suman 100.
 rubric:
-  # Encaje del puesto con los roles que se buscan.
-  role_fit: 30
-  # Encaje de las tecnologías de la oferta con el stack del perfil.
-  stack_fit: 20
-  # Encaje del nivel de experiencia.
+  stack_fit: 30
   seniority: 15
-  # Encaje de la modalidad y el lugar.
-  modality_and_location: 10
-  # Encaje del salario.
-  salary: 10
-  # Encaje de la empresa y su sector.
-  company_and_sector: 15
+  modality_and_location: 15
+  salary: 15
+  company_trust: 15
+  company_size: 10
 
-# Reglas generales de la puntuación.
 rules:
-  # Si es true, un dato que falta en la oferta no resta puntos.
-  missing_data_does_not_penalize: true
+  # Con true, un salario sin publicar obtiene 100 puntos en este aspecto.
+  missing_salary_does_not_penalize: true

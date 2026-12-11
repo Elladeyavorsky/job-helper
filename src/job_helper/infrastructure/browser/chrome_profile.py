@@ -7,12 +7,13 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 from playwright.sync_api import Error as PlaywrightError
 
-from job_helper.domain import fail
+from job_helper.domain import RiskSignal, detect_risk, fail, is_telemetry_frame
 from job_helper.infrastructure.browser.linkedin_selectors import (
+    CAPTCHA_SELECTOR,
     LINKEDIN_HOST,
     LOGIN_PATHS,
 )
@@ -71,3 +72,35 @@ def is_login_page(url: str) -> bool:
     host = parsed.hostname or ""
     on_linkedin = host == LINKEDIN_HOST or host.endswith("." + LINKEDIN_HOST)
     return on_linkedin and parsed.path.startswith(LOGIN_PATHS)
+
+
+def observe_linkedin_risk(page: Any) -> None:
+    """Frena ante el primer indicio y conserva solo la URL sin parámetros."""
+    url = str(page.url)
+    title = page.title()
+    signal = detect_risk(url=url, title=title)
+    if signal not in (RiskSignal.CAPTCHA, RiskSignal.CHECKPOINT):
+        signal = detect_risk(
+            url=url,
+            title=title,
+            visible_frame_urls=_visible_frame_urls(page),
+            captcha_present=any(
+                not is_telemetry_frame(element.get_attribute("src") or "")
+                for element in page.locator(CAPTCHA_SELECTOR).all()
+            ),
+        )
+    if signal is not None:
+        clean_url = urlsplit(url)._replace(query="", fragment="").geturl()
+        fail("linkedin", "risk", field=signal.value, source=clean_url)
+
+
+def _visible_frame_urls(page: Any) -> Iterator[str]:
+    for frame in page.frames:
+        if frame is page.main_frame or is_telemetry_frame(frame.url):
+            continue
+        try:
+            visible = frame.frame_element().is_visible()
+        except Exception:  # noqa: BLE001 - si no se puede comprobar, cuenta como visible
+            visible = True
+        if visible:
+            yield str(frame.url)

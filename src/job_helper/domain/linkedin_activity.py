@@ -1,12 +1,10 @@
-"""Actividad en LinkedIn: los eventos del registro y los topes de la lectura."""
+"""Actividad en LinkedIn: los eventos del registro."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
-from typing import Self
 
-from job_helper.domain.criteria import Limits
 from job_helper.domain.errors import fail
 
 
@@ -27,7 +25,14 @@ class StopReason(StrEnum):
     MAX_SEARCHES = "max_searches"
     MAX_OFFERS_OPENED = "max_offers_opened"
     MAX_OFFERS_OPENED_PER_DAY = "max_offers_opened_per_day"
+    # Una por señal de riesgo, con el mismo valor que `RiskSignal`.
     CAPTCHA = "captcha"
+    CHECKPOINT = "checkpoint"
+    CHALLENGE_FRAME = "challenge_frame"
+    UNUSUAL_ACTIVITY = "unusual_activity"
+    RESTRICTED = "restricted"
+    SESSION_CLOSED = "session_closed"
+    # Solo en registros anteriores: hoy una verificación es `checkpoint`.
     VERIFICATION = "verification"
     INTERRUPTED = "interrupted"
     ERROR = "error"
@@ -61,53 +66,3 @@ def opened_offers_on(entries: Sequence[ActivityEntry], day: date) -> int:
         entry.event is ActivityEvent.OFFER_OPENED and entry.at.date() == day
         for entry in entries
     )
-
-
-@dataclass(frozen=True, kw_only=True)
-class ReadingBudget:
-    """Topes de una lectura y los intentos que ya ha gastado."""
-
-    max_searches: int
-    max_offers_opened: int
-    max_offers_opened_per_day: int
-    # Ofertas abiertas hoy antes de esta ejecución.
-    opened_before: int
-    searches: int = 0
-    offers_opened: int = 0
-
-    @classmethod
-    def from_limits(cls, limits: Limits, *, opened_before: int) -> Self:
-        """Presupuesto de una ejecución que aún no ha hecho ningún intento."""
-        return cls(
-            max_searches=limits.max_searches,
-            max_offers_opened=limits.max_offers_opened,
-            max_offers_opened_per_day=limits.max_offers_opened_per_day,
-            opened_before=opened_before,
-        )
-
-    def stop_before_search(self) -> StopReason | None:
-        """Tope que impide la siguiente búsqueda; el diario va primero."""
-        if self._daily_limit_reached():
-            return StopReason.MAX_OFFERS_OPENED_PER_DAY
-        if self.searches >= self.max_searches:
-            return StopReason.MAX_SEARCHES
-        return None
-
-    def stop_before_opening(self) -> StopReason | None:
-        """Tope que impide abrir la siguiente oferta; el diario va primero."""
-        if self._daily_limit_reached():
-            return StopReason.MAX_OFFERS_OPENED_PER_DAY
-        if self.offers_opened >= self.max_offers_opened:
-            return StopReason.MAX_OFFERS_OPENED
-        return None
-
-    def with_search(self) -> Self:
-        """El presupuesto con un intento de búsqueda más."""
-        return replace(self, searches=self.searches + 1)
-
-    def with_offer_opened(self) -> Self:
-        """El presupuesto con un intento de abrir una oferta más."""
-        return replace(self, offers_opened=self.offers_opened + 1)
-
-    def _daily_limit_reached(self) -> bool:
-        return self.opened_before + self.offers_opened >= self.max_offers_opened_per_day

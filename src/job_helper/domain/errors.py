@@ -24,11 +24,35 @@ _REASONS = {
     "order": (Kind.VALIDATION, "el mínimo supera al máximo"),
     "total": (Kind.VALIDATION, "los pesos no suman 100"),
     "budget": (Kind.VALIDATION, "las búsquedas planificadas superan el máximo"),
-    "unreachable": (Kind.UNAVAILABLE, "el servidor de modelos no responde"),
-    "not_installed": (Kind.NOT_FOUND, "el modelo no está instalado"),
+    "limit_exceeded": (Kind.VALIDATION, "supera el tope duro"),
+    "outdated": (
+        Kind.VALIDATION,
+        "la clave es de una versión anterior; consulta la migración en docs/REFERENCIA.md",
+    ),
+    "unreachable": (Kind.UNAVAILABLE, "no responde"),
+    "write_failed": (Kind.UNAVAILABLE, "no se pudieron guardar los documentos"),
     "unknown": (Kind.NOT_FOUND, "no hay ninguna oferta guardada con ese identificador"),
-    "captcha": (Kind.UNAVAILABLE, "LinkedIn pide un captcha"),
-    "verification": (Kind.UNAVAILABLE, "LinkedIn pide una verificación"),
+    "risk": (
+        Kind.UNAVAILABLE,
+        "LinkedIn mostró una señal de riesgo; la ejecución se bloqueó",
+    ),
+    "blocked": (
+        Kind.CONFLICT,
+        (
+            "la ejecución está bloqueada por una señal de riesgo anterior; revisa "
+            "LinkedIn y borra data/run-block para desbloquearla"
+        ),
+    ),
+    "search": (Kind.UNAVAILABLE, "no se pudo completar la búsqueda"),
+    "unstable": (Kind.UNAVAILABLE, "los resultados no se estabilizaron"),
+    "location_not_found": (
+        Kind.VALIDATION,
+        "LinkedIn no propone ese lugar",
+    ),
+    "migration_failed": (
+        Kind.CONFLICT,
+        "no se pudo completar la migración; la base de datos queda como estaba",
+    ),
     "session": (Kind.UNAVAILABLE, "LinkedIn no tiene la sesión iniciada"),
     "in_use": (
         Kind.CONFLICT,
@@ -48,6 +72,8 @@ _CATALOG = {
         "order",
         "total",
         "budget",
+        "limit_exceeded",
+        "outdated",
     ),
     "offer": (
         "not_found",
@@ -57,19 +83,30 @@ _CATALOG = {
         "invalid",
         "order",
     ),
-    "score": ("malformed", "missing", "unexpected", "invalid"),
-    "model": ("unreachable", "not_installed", "invalid"),
-    "store": ("malformed",),
+    "store": ("malformed", "migration_failed"),
     "mark": ("unknown", "invalid"),
     "activity": ("malformed", "invalid"),
-    "linkedin": ("captcha", "verification", "session"),
+    "linkedin": (
+        "risk",
+        "session",
+        "malformed",
+        "search",
+        "unstable",
+        "location_not_found",
+    ),
+    "run": ("blocked",),
     "browser": ("in_use",),
     "memory": ("unreachable",),
+    "cv": ("not_found", "malformed"),
+    "document": ("missing", "invalid", "unreachable", "write_failed"),
 }
 
 # Códigos cuyo mensaje no es el de su razón.
 _MESSAGES = {
     "memory.unreachable": "la memoria de ofertas no responde",
+    "document.unreachable": (
+        "Ollama no pudo generar la candidatura; comprueba el servidor y el modelo local"
+    ),
 }
 
 

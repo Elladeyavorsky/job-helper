@@ -1,6 +1,7 @@
 """Registro de actividad en un fichero de texto, siempre sobre `tmp_path`."""
 
 import re
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from job_helper.domain import (
     opened_offers_on,
 )
 from job_helper.infrastructure.storage import (
+    FileRunBlocker,
     SqliteOfferStore,
     TextActivityLog,
     YamlCriteriaSource,
@@ -72,6 +74,10 @@ class FakeBoard(OfferBoard):
         self.calls = 0
         self._urls = urls
 
+    @contextmanager
+    def open_reading(self):
+        yield self
+
     def search(self, query: SearchQuery) -> tuple[OfferCard, ...]:
         self.calls += 1
         return tuple(
@@ -79,11 +85,11 @@ class FakeBoard(OfferBoard):
             for url in self._urls
         )
 
-    def open_offer(self, url: str) -> Offer:
+    def open_offer(self, card: OfferCard) -> Offer:
         self.calls += 1
         return Offer(
-            offer_id=f"id-{SECRET}",
-            url=url,
+            offer_id=card.offer_id,
+            url=card.url,
             title=f"título-{SECRET}",
             company=f"empresa-{SECRET}",
             description=f"descripción-{SECRET}",
@@ -96,6 +102,7 @@ def _read(path: Path, board: OfferBoard) -> LinkedInReading:
         board=board,
         offers=SqliteOfferStore(path.parent / "offers.sqlite3"),
         activity_log=TextActivityLog(path),
+        blocker=FileRunBlocker(path.parent / "run-block"),
         now=lambda: NOW,
     ).execute()
 
@@ -320,7 +327,7 @@ def test_reading_log_has_no_offer_text(tmp_path: Path) -> None:
 
     reading = _read(path, FakeBoard(URL, OTHER_URL))
 
-    assert [offer.url for offer in reading.offers] == [URL, OTHER_URL]
+    assert [offer.url for offer in reading.opened] == [URL, OTHER_URL]
     lines = path.read_text(encoding="utf-8").splitlines()
     assert lines == [
         f"{STAMP} {event}"
@@ -337,7 +344,7 @@ def test_reading_log_has_no_offer_text(tmp_path: Path) -> None:
     text = path.read_text(encoding="utf-8")
     assert SECRET not in text
     for query in YamlCriteriaSource(CRITERIA_EXAMPLE).load_criteria().search_queries():
-        assert not re.search(re.escape(query.role), text, re.IGNORECASE)
+        assert not re.search(re.escape(query.keywords), text, re.IGNORECASE)
         assert not re.search(re.escape(query.location), text, re.IGNORECASE)
 
 
@@ -363,12 +370,16 @@ def test_next_run_counts_the_offers_in_the_file(tmp_path: Path) -> None:
 def test_board_warning_is_written_to_the_file(tmp_path: Path) -> None:
     # Escenario 10 con una parada del portal.
     class CaptchaBoard(FakeBoard):
-        def open_offer(self, url: str) -> Offer:
-            raise domain_error("linkedin", "captcha")
+        def open_offer(self, card: OfferCard) -> Offer:
+            raise domain_error("linkedin", "risk", field="challenge_frame")
 
     path = _path(tmp_path)
 
-    _read(path, CaptchaBoard(URL))
+    with pytest.raises(DomainError, match="linkedin.risk"):
+        _read(path, CaptchaBoard(URL))
+
+    assert TextActivityLog(path).load_entries()[-2].reason is StopReason.CHALLENGE_FRAME
+    assert (path.parent / "run-block").exists()
 
     assert path.read_text(encoding="utf-8") == "".join(
         f"{STAMP} {event}\n"
@@ -376,7 +387,7 @@ def test_board_warning_is_written_to_the_file(tmp_path: Path) -> None:
             "start",
             "search",
             f"offer_opened {URL}",
-            "stop captcha",
+            "stop challenge_frame",
             "end",
         )
     )

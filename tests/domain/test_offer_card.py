@@ -1,162 +1,83 @@
-"""Tarjeta de resultados y regla de descarte antes de abrirla."""
+"""Tarjeta de resultados y descartes antes de abrirla."""
 
-from datetime import date
+from dataclasses import replace
 
 import pytest
+from support import EXCLUSIONS, make_card
 
-from job_helper.domain import (
-    DiscardReason,
-    DomainError,
-    Exclusions,
-    OfferCard,
-    OfferIdentity,
-    OfferStatus,
-    TrackedOffer,
-    discard_reason,
-)
-
-URL = "https://www.linkedin.com/jobs/view/1/"
+from job_helper.domain import DomainError, RejectionReason, card_rejections
 
 
-def _card(**changes: str | None) -> OfferCard:
-    data: dict[str, str | None] = {
-        "offer_id": "1",
-        "url": URL,
-        "title": "Puesto",
-        "company": "Empresa",
-        "location": "Madrid",
-    }
-    return OfferCard(**(data | changes))
+def _reasons(card, **exclusions) -> list[tuple[str, str | None]]:
+    return [
+        (item.reason.value, item.detail)
+        for item in card_rejections(card, replace(EXCLUSIONS, **exclusions))
+    ]
 
 
-def _exclusions(*title_words: str) -> Exclusions:
-    return Exclusions(
-        seniority=(),
-        modalities=(),
-        hybrid_outside_preferred_locations=False,
-        salary_below_minimum=False,
-        title_words=title_words,
-        description_words=(),
-        sectors=(),
-        contract_types=(),
-    )
+@pytest.mark.parametrize("field", ["offer_id", "url", "title", "company"])
+def test_offer_card_rejects_empty_required_fields(field: str) -> None:
+    with pytest.raises(DomainError) as raised:
+        make_card(**{field: "  "})
 
-
-def _tracked(identity: OfferIdentity) -> TrackedOffer:
-    return TrackedOffer(
-        key=1,
-        identity=identity,
-        status=OfferStatus.SEEN,
-        mark=None,
-        first_seen=date(2026, 3, 10),
-        last_seen=date(2026, 3, 10),
-        score=None,
-    )
-
-
-def test_offer_card_rejects_empty_required_fields() -> None:
-    # Escenario 10
-    for name in ("offer_id", "url", "title", "company"):
-        for value in ("", "   "):
-            with pytest.raises(DomainError) as raised:
-                _card(**{name: value})
-
-            assert raised.value.code == "offer.invalid", name
-            assert raised.value.field == name
+    assert (raised.value.code, raised.value.field) == ("offer.invalid", field)
 
 
 def test_offer_card_location_is_optional() -> None:
-    card = OfferCard(offer_id="1", url=URL, title="Puesto", company="Empresa")
-
-    assert card.location is None
+    assert make_card(location=None).location is None
 
 
 def test_offer_card_identity_carries_the_card_data() -> None:
-    card = _card()
+    card = make_card("7")
 
-    assert card.identity == OfferIdentity(
-        offer_id="1", url=URL, title="Puesto", company="Empresa", location="Madrid"
-    )
+    assert card.identity.offer_id == "7"
+    assert card.identity.url == card.url
+    assert card.identity.location == "Villaejemplo"
 
 
-def test_discard_reason_is_none_for_a_new_card() -> None:
-    assert discard_reason(_card(), _exclusions("Senior"), ()) is None
+def test_new_card_is_not_discarded() -> None:
+    assert _reasons(make_card()) == []
 
 
 def test_title_word_discards_the_card() -> None:
-    card = _card(title="Senior developer")
+    card = make_card(title="Prácticas  Backend")
 
-    assert discard_reason(card, _exclusions("senior"), ()) == DiscardReason.TITLE_WORD
-
-
-def test_title_word_matches_with_accents_and_spaces() -> None:
-    card = _card(title="  Desarrollador   Sénior  ")
-
-    assert discard_reason(card, _exclusions("senior"), ()) == DiscardReason.TITLE_WORD
+    assert _reasons(card, title_words=("practicas",)) == [("title_word", "practicas")]
 
 
 def test_title_word_inside_another_word_does_not_discard() -> None:
-    # CB-02
-    card = _card(title="Seniority manager")
-
-    assert discard_reason(card, _exclusions("Senior"), ()) is None
+    assert _reasons(make_card(title="JavaScript"), title_words=("Java",)) == []
 
 
-def test_empty_title_words_discard_nothing_without_saved_offers() -> None:
-    # CB-03
-    card = _card(title="Senior")
+def test_excluded_company_discards_the_card() -> None:
+    card = make_card(company="Ejemplo Selección S.A.")
 
-    assert discard_reason(card, _exclusions(), ()) is None
-
-
-def test_saved_offer_with_same_id_or_url_discards_the_card() -> None:
-    card = _card()
-    by_id = _tracked(
-        OfferIdentity(offer_id="1", url="otra", title="x", company="y", location=None)
-    )
-    by_url = _tracked(
-        OfferIdentity(offer_id="2", url=URL, title="x", company="y", location=None)
-    )
-
-    assert discard_reason(card, _exclusions(), (by_id,)) == DiscardReason.ALREADY_SAVED
-    assert discard_reason(card, _exclusions(), (by_url,)) == DiscardReason.ALREADY_SAVED
+    assert _reasons(card, companies=("ejemplo seleccion",)) == [
+        ("company", "ejemplo seleccion")
+    ]
 
 
-def test_saved_offer_with_same_title_company_and_location_discards_the_card() -> None:
-    card = _card(offer_id="1", url=URL)
-    saved = _tracked(
-        OfferIdentity(
-            offer_id="9",
-            url="https://www.linkedin.com/jobs/view/9/",
-            title="puesto",
-            company="EMPRESA",
-            location="madrid",
+def test_technology_in_the_title_discards_the_card() -> None:
+    card = make_card(title="COBOL Developer")
+
+    assert _reasons(card, technologies=("cobol",)) == [("technology", "cobol")]
+
+
+def test_seniority_in_the_title_discards_the_card() -> None:
+    card = make_card(title="Senior Automation Engineer")
+    assert _reasons(card, seniority=("senior",)) == [("seniority", "senior")]
+
+
+def test_rules_in_order() -> None:
+    card = make_card(title="Java cobol", company="Mala")
+
+    assert [
+        reason
+        for reason, _ in _reasons(
+            card, title_words=("java",), companies=("mala",), technologies=("cobol",)
         )
-    )
-
-    assert discard_reason(card, _exclusions(), (saved,)) == DiscardReason.ALREADY_SAVED
-
-
-def test_card_without_location_is_not_the_same_as_a_saved_offer() -> None:
-    # CB-04
-    card = _card(offer_id="1", url=URL, location=None)
-    saved = _tracked(
-        OfferIdentity(
-            offer_id="9",
-            url="https://www.linkedin.com/jobs/view/9/",
-            title="Puesto",
-            company="Empresa",
-            location=None,
-        )
-    )
-
-    assert discard_reason(card, _exclusions(), (saved,)) is None
-
-
-def test_title_word_is_checked_before_saved_offer() -> None:
-    card = _card(title="Senior")
-    saved = _tracked(card.identity)
-
-    assert discard_reason(card, _exclusions("senior"), (saved,)) == (
-        DiscardReason.TITLE_WORD
-    )
+    ] == [
+        RejectionReason.TITLE_WORD.value,
+        RejectionReason.COMPANY.value,
+        RejectionReason.TECHNOLOGY.value,
+    ]

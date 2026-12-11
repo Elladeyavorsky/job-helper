@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from job_helper.domain.company import CompanyTrustSignal
 from job_helper.domain.errors import fail
 from job_helper.domain.modality import Modality
 from job_helper.domain.text_match import same_text
@@ -49,6 +50,9 @@ class Offer:
     contract_type: str | None = None
     sector: str | None = None
     required_languages: tuple[str, ...] = ()
+    company_trust_signals: tuple[CompanyTrustSignal, ...] = ()
+    # Empleados de la empresa: desde y hasta, iguales si se publica un solo número.
+    company_size: tuple[int, int] | None = None
 
     @property
     def identity(self) -> OfferIdentity:
@@ -75,3 +79,7 @@ class Offer:
             and self.salary_min > self.salary_max
         ):
             fail("offer", "order", field="salary_min")
+        if self.company_size is not None:
+            low, high = self.company_size
+            if low < 0 or low > high:
+                fail("offer", "invalid", field="company_size")

@@ -10,7 +10,7 @@ from job_helper.infrastructure.browser.linkedin_search_url import search_url
 
 def _query(modality: Modality = Modality.REMOTE) -> SearchQuery:
     return SearchQuery(
-        role="ingeniero de datos",
+        roles=("ingeniero de datos", "analista"),
         location="Madrid, España",
         modality=modality,
         posted_within="r86400",
@@ -25,7 +25,7 @@ def test_search_url_carries_role_location_modality_and_posted_within() -> None:
     assert parts.hostname == "www.linkedin.com"
     assert parts.path == "/jobs/search/"
     assert parse_qs(parts.query) == {
-        "keywords": ["ingeniero de datos"],
+        "keywords": ["ingeniero de datos OR analista"],
         "location": ["Madrid, España"],
         "f_WT": ["2"],
         "f_TPR": ["r86400"],

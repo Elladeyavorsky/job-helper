@@ -16,6 +16,14 @@ class OfferStore(Protocol):
         """
         ...
 
+    def load_known_linkedin_ids(self) -> frozenset[str]:
+        """Identificadores que una lectura de LinkedIn no vuelve a abrir.
+
+        Son los de `counts_as_known`: los de LinkedIn ya abiertos y todos los
+        guardados antes de conocer el origen.
+        """
+        ...
+
     def save_tracked_offers(self, offers: Sequence[TrackedOffer]) -> None:
         """Inserta las de `key=None` y actualiza las demás, todas o ninguna.
 

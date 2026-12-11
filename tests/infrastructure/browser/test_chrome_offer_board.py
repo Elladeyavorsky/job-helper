@@ -1,813 +1,679 @@
-"""Adaptador ChromeOfferBoard con un navegador simulado; ni Chrome ni LinkedIn."""
+"""Interfaz nueva, alternativa antigua y observación, sobre Playwright simulado."""
 
 import asyncio
 import re
-import time
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from threading import get_ident
+from typing import Self
+from xml.etree import ElementTree
 
 import pytest
-from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+from support import make_card
 
-from job_helper.domain import (
-    DomainError,
-    Kind,
-    Modality,
-    Offer,
-    OfferCard,
-    SearchQuery,
-)
+from job_helper.domain import CompanyTrustSignal, DomainError, Modality, SearchQuery
 from job_helper.infrastructure.browser import ChromeLinkedInSession, ChromeOfferBoard
+from job_helper.infrastructure.browser.chrome_profile import run_outside_event_loop
 from job_helper.infrastructure.browser.linkedin_search_url import search_url
 from job_helper.infrastructure.browser.linkedin_selectors import (
+    ALL_FILTERS,
     CAPTCHA_SELECTOR,
-    CARD_ID_ATTRIBUTES,
+    CARD_ID_ATTRIBUTE,
+    CARD_PARAGRAPH_SELECTOR,
     CARD_SELECTOR,
-    COMPANY_SELECTOR,
+    CARD_TITLE_SELECTOR,
     DETAIL_COMPANY_SELECTOR,
     DETAIL_CONTRACT_TYPE_SELECTOR,
     DETAIL_DESCRIPTION_SELECTOR,
     DETAIL_LOCATION_SELECTOR,
     DETAIL_MODALITY_SELECTOR,
-    DETAIL_WAIT_MS,
-    LOCATION_SELECTOR,
-    MODALITY_LABEL_PATTERN,
+    FEED_URL,
+    FILTER_PANEL,
+    LOCATION_INPUT,
+    LOCATION_OPTION,
+    LOCATION_POPUP,
+    LOCATION_POPUP_OPTION,
+    LOCATION_TRIGGER,
     MODALITY_WORDS,
-    TITLE_SELECTOR,
+    OFFER_CONTAINER,
+    OFFER_LINK,
+    OLD_CARD_COMPANY,
+    OLD_CARD_ID,
+    OLD_CARD_LOCATION,
+    OLD_CARD_SELECTOR,
+    OLD_INTERFACE_SELECTOR,
+    QUERY_SELECTOR,
+    RESULTS_HEADER_SELECTOR,
+    RESULTS_URL_GLOB,
+    SEARCH_BASE_URL,
 )
 
 QUERY = SearchQuery(
-    role="ingeniero de datos",
-    location="Madrid, España",
+    roles=("Backend", "Python"),
+    location="Málaga",
     modality=Modality.REMOTE,
     posted_within="r86400",
 )
-SEARCH = search_url(QUERY)
-LOGIN_REDIRECTS = [
-    "https://www.linkedin.com/login",
-    "https://www.linkedin.com/uas/login?session_redirect=x",
-    "https://www.linkedin.com/authwall?trk=x",
-]
-CHECKPOINT = "https://www.linkedin.com/checkpoint/challenge/abc"
-DETAIL_URL = "https://www.linkedin.com/jobs/view/4001/"
-PAGE_TITLE = "page-title"
-DETAIL_SELECTORS = (
-    DETAIL_COMPANY_SELECTOR,
-    DETAIL_LOCATION_SELECTOR,
-    DETAIL_MODALITY_SELECTOR,
-    DETAIL_CONTRACT_TYPE_SELECTOR,
-    DETAIL_DESCRIPTION_SELECTOR,
-)
-REQUIRED_TEXTS = {
-    PAGE_TITLE: "Ingeniero de datos | Acme | LinkedIn",
-    DETAIL_COMPANY_SELECTOR: "Acme",
-    DETAIL_DESCRIPTION_SELECTOR: "Buscamos perfil con experiencia.",
-}
-FULL_TEXTS = {
-    **REQUIRED_TEXTS,
-    DETAIL_LOCATION_SELECTOR: "Madrid, España · Hace 1 semana · Más de 100 solicitudes",
-    DETAIL_MODALITY_SELECTOR: "Remoto",
-    DETAIL_CONTRACT_TYPE_SELECTOR: "Jornada completa",
-}
+DETAIL_URL = "https://www.linkedin.com/jobs/view/123"
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "linkedin"
 
 
-class FakeText:
-    def __init__(self, text: str) -> None:
-        self._text = text
-
-    def inner_text(self) -> str:
-        return self._text
-
-
-class FakeLocator:
-    """Localizador simulado con `count`, `all` y `first`, como en Playwright."""
-
-    def __init__(self, items: list[Any]) -> None:
-        self._items = items
+class Locator:
+    def __init__(self, *items: "Node") -> None:
+        self.items = items
 
     def count(self) -> int:
-        return len(self._items)
+        return len(self.items)
 
-    def all(self) -> list[Any]:
-        return list(self._items)
+    def all(self) -> tuple["Node", ...]:
+        return self.items
+
+    def nth(self, index: int) -> "Node":
+        return self.items[index] if index < len(self.items) else Node()
 
     @property
-    def first(self) -> Any:
-        return self._items[0]
+    def first(self) -> "Node":
+        return self.nth(0)
+
+    def locator(self, selector: str) -> "Locator":
+        return Locator(
+            *(node for item in self.items for node in item.locator(selector).all())
+        )
+
+    def get_by_role(self, role: str, *, name: re.Pattern) -> "Locator":
+        nodes = [
+            node
+            for item in self.items
+            for node in item.roles.get(role, ())
+            if name.search(node.text)
+        ]
+        return Locator(*nodes)
+
+    def or_(self, other: "Locator") -> "Locator":
+        return Locator(*self.items, *other.items)
 
 
-class FakeCard:
-    """Tarjeta simulada: atributos y textos indexados por selector."""
-
-    def __init__(self, attributes: dict[str, str], texts: dict[str, str]) -> None:
-        self._attributes = attributes
-        self._texts = texts
-
-    def get_attribute(self, name: str) -> str | None:
-        return self._attributes.get(name)
-
-    def locator(self, selector: str) -> FakeLocator:
-        if selector not in self._texts:
-            return FakeLocator([])
-        return FakeLocator([FakeText(self._texts[selector])])
-
-
-class FakePage:
-    """Página simulada: `goto` fija la URL final y registra cada llamada."""
-
+class Node:
     def __init__(
         self,
+        text: str = "",
         *,
-        cards: list[FakeCard] | None = None,
-        captcha: bool = False,
-        redirect_to: str | None = None,
-        goto_error: Exception | None = None,
-        texts: dict[str, str] | None = None,
-        render_timeout: bool = False,
+        attributes: dict[str, str] | None = None,
+        on_action: Callable[[str], None] | None = None,
+        visible: bool = True,
     ) -> None:
-        self._render_timeout = render_timeout
-        self._cards = cards or []
-        self._captcha = captcha
-        self._redirect_to = redirect_to
-        self._goto_error = goto_error
-        self._texts = texts or {}
-        self.url = "about:blank"
-        self.calls: list[tuple[str, str]] = []
+        self.text = text
+        self.attributes = attributes or {}
+        self.children: dict[str, Locator] = {}
+        self.roles: dict[str, tuple[Node, ...]] = {}
+        self.on_action = on_action
+        self.visible = visible
 
-    def goto(self, url: str) -> None:
-        self.calls.append(("goto", url))
-        if self._goto_error is not None:
-            raise self._goto_error
-        self.url = self._redirect_to or url
+    def inner_text(self, **kwargs: object) -> str:
+        return self.text
+
+    def get_attribute(self, name: str) -> str | None:
+        return self.attributes.get(name)
+
+    def locator(self, selector: str) -> Locator:
+        return self.children.get(selector, Locator())
+
+    def is_visible(self) -> bool:
+        return self.visible
+
+    def _action(self, action: str) -> None:
+        if self.on_action is None:
+            raise PlaywrightTimeoutError("control no disponible")
+        self.on_action(action)
+
+    def fill(self, text: str, **kwargs: object) -> None:
+        self._action(f"fill {text}")
+
+    def press(self, key: str, **kwargs: object) -> None:
+        self._action(f"press {key}")
+
+    def click(self, **kwargs: object) -> None:
+        self._action("click")
+
+
+class Frame:
+    def __init__(self, url: str, visible: bool | None) -> None:
+        self.url = url
+        self.visible = visible
+
+    def frame_element(self) -> Node:
+        if self.visible is None:
+            raise PlaywrightTimeoutError("no se pudo leer la visibilidad")
+        return Node(visible=self.visible)
+
+
+class Page(Node):
+    def __init__(self) -> None:
+        super().__init__()
+        self.url = "about:blank"
+        self.page_title = "LinkedIn"
+        self.html = ""
+        self.main_frame = Frame(self.url, True)
+        self.frames = [self.main_frame]
+        self.events: list[str] = []
+        self.mouse = self
+        self.results = [component_card("123")]
+        self.snapshots: list[list[Node]] = []
+        self.counter = "1 resultado"
+        self.updating = False
+        self.old = False
+        self.modern = True
+        self.timeout_for_results = False
+        self.timeout_on_detail = False
+        self.redirects: dict[str, str] = {}
+        self.threads: set[int] = set()
+        panel = Node()
+        panel.roles["link"] = (self.control("submit", "Show results"),)
+        self.children.update(
+            {
+                LOCATION_TRIGGER: Locator(self.control("location")),
+                LOCATION_INPUT: Locator(self.control("typeahead")),
+                LOCATION_OPTION: Locator(
+                    self.control("wrong place", "Granada, España"),
+                    self.control("right place", "MALAGA, Andalucía, España"),
+                ),
+                ALL_FILTERS: Locator(self.control("filters")),
+                FILTER_PANEL: Locator(panel),
+            }
+        )
+
+    def control(self, name: str, text: str = "") -> Node:
+        return Node(
+            text, on_action=lambda action: self.events.append(f"{name} {action}")
+        )
+
+    def goto(self, url: str, **kwargs: object) -> None:
+        self.threads.add(get_ident())
+        self.events.append(f"goto {url}")
+        self.url = self.redirects.get(url, url)
 
     def title(self) -> str:
-        self.calls.append(("title", ""))
-        return self._texts.get(PAGE_TITLE, "")
+        self.threads.add(get_ident())
+        return self.page_title
 
-    def wait_for_selector(self, selector: str, *, timeout: int) -> None:
-        self.calls.append(("wait", f"{selector}:{timeout}"))
-        if self._render_timeout:
-            raise PlaywrightTimeoutError("not rendered")
+    def content(self) -> str:
+        return self.html
 
-    def locator(self, selector: str) -> FakeLocator:
-        self.calls.append(("locator", selector))
-        if selector == CAPTCHA_SELECTOR:
-            return FakeLocator([object()] if self._captcha else [])
+    def wait_for_url(self, url: str, **kwargs: object) -> None:
+        self.events.append(f"wait for {url}")
+        if self.timeout_for_results:
+            raise PlaywrightTimeoutError("resultados ausentes")
+        self.url = "https://www.linkedin.com/jobs/search-results/?query=privada"
+
+    def wait_for_selector(self, selector: str, **kwargs: object) -> None:
+        self.events.append(f"wait for {selector}")
+        if selector == DETAIL_DESCRIPTION_SELECTOR and self.timeout_on_detail:
+            raise PlaywrightTimeoutError("detalle ausente")
+
+    def get_by_text(self, pattern: re.Pattern) -> Locator:
+        return Locator(Node("Actualizando tu búsqueda…", visible=self.updating))
+
+    def wheel(self, x: int, y: int) -> None:
+        self.events.append(f"wheel {x} {y}")
+        if self.snapshots:
+            self.results = self.snapshots.pop(0)
+
+    def locator(self, selector: str) -> Locator:
         if selector == CARD_SELECTOR:
-            return FakeLocator(self._cards)
-        if selector in self._texts:
-            return FakeLocator([FakeText(self._texts[selector])])
-        if selector in DETAIL_SELECTORS:
-            return FakeLocator([])
-        raise AssertionError(f"selector no previsto: {selector}")
+            return Locator(*self.results)
+        if selector == QUERY_SELECTOR and self.modern:
+            return Locator(self.control("query"))
+        if selector == OLD_INTERFACE_SELECTOR and self.old:
+            return Locator(Node())
+        if selector == RESULTS_HEADER_SELECTOR:
+            return Locator(Node(self.counter))
+        if selector.startswith('input[type="radio"]'):
+            assert "Últimas 24 horas" in selector and "Past 24 hours" in selector
+            assert "+ label" in selector and "radio" in selector
+            return Locator(self.control("date"))
+        return super().locator(selector)
+
+    def detail(self, *, fixture: str = "job_detail.html") -> None:
+        self.html = (FIXTURES / fixture).read_text(encoding="utf-8")
+        self.page_title = "Backend Developer | Aulas Inventadas | LinkedIn"
+        self.children.update(
+            {
+                DETAIL_COMPANY_SELECTOR: Locator(Node("Aulas Inventadas")),
+                DETAIL_DESCRIPTION_SELECTOR: Locator(Node("Puesto Python y SQL.")),
+                DETAIL_LOCATION_SELECTOR: Locator(Node("Villaejemplo · hace 2 días")),
+                DETAIL_MODALITY_SELECTOR: Locator(Node("Remoto")),
+                DETAIL_CONTRACT_TYPE_SELECTOR: Locator(Node("Jornada completa")),
+            }
+        )
 
 
-class FakeContext:
-    def __init__(self, page: FakePage) -> None:
+class Browser:
+    def __init__(self, page: Page) -> None:
         self.page = page
+        self.chromium = self
+        self.launches: list[tuple[str, str, bool]] = []
+        self.pages = 0
         self.closed = False
 
-    def new_page(self) -> FakePage:
+    def __call__(self) -> "Browser":
+        return self
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        pass
+
+    def launch_persistent_context(
+        self, path: str, *, channel: str, headless: bool
+    ) -> "Browser":
+        self.launches.append((path, channel, headless))
+        return self
+
+    def new_page(self) -> Page:
+        self.pages += 1
         return self.page
 
     def close(self) -> None:
         self.closed = True
 
 
-class FakePlaywright:
-    def __init__(self, context: FakeContext, launch_error: Exception | None) -> None:
-        self.context = context
-        self.launch_error = launch_error
-        self.launches: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
-        self.chromium = self
-
-    def launch_persistent_context(self, *args: Any, **kwargs: Any) -> FakeContext:
-        self.launches.append((args, kwargs))
-        if self.launch_error is not None:
-            raise self.launch_error
-        return self.context
+def component_card(
+    offer_id: str, *, title: str = "Backend", company: str = "Empresa"
+) -> Node:
+    card = Node(attributes={CARD_ID_ATTRIBUTE: f"job-card-component-ref-{offer_id}"})
+    title_node = Node(f"{title} (Verified job)")
+    title_node.children[CARD_TITLE_SELECTOR] = Locator(Node(title))
+    card.children[CARD_PARAGRAPH_SELECTOR] = Locator(
+        title_node, Node(company), Node("Málaga")
+    )
+    return card
 
 
-class FakeBrowser:
-    """Hace de `sync_playwright()`: el context manager entrega un FakePlaywright."""
-
-    def __init__(
-        self, context: FakeContext, *, launch_error: Exception | None = None
-    ) -> None:
-        self.playwright = FakePlaywright(context, launch_error)
-        self.exited = False
-
-    def __call__(self) -> "FakeBrowser":
-        return self
-
-    def __enter__(self) -> FakePlaywright:
-        return self.playwright
-
-    def __exit__(self, *exc_info: object) -> None:
-        self.exited = True
-
-
-class LoopSensitiveBrowser(FakeBrowser):
-    """Como `sync_playwright()`: falla si el hilo que lo abre tiene un bucle en marcha."""
-
-    def __enter__(self) -> FakePlaywright:
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            return super().__enter__()
-        raise PlaywrightError(
-            "It looks like you are using Playwright Sync API inside the asyncio loop."
-        )
-
-
-def _card(
-    *,
-    job_id: str | None = "4001",
-    title: str | None = "Ingeniero de datos",
-    company: str | None = "Acme",
-    location: str | None = "Madrid, España",
-) -> FakeCard:
-    attributes = {} if job_id is None else {CARD_ID_ATTRIBUTES[0]: job_id}
-    texts = {
-        selector: value
-        for selector, value in (
-            (TITLE_SELECTOR, title),
-            (COMPANY_SELECTOR, company),
-            (LOCATION_SELECTOR, location),
-        )
-        if value is not None
+def linked_card() -> tuple[Node, Node]:
+    document = ElementTree.parse(FIXTURES / "job_results_legacy.html")
+    item = document.find(f".//li[@{OLD_CARD_ID}]")
+    assert item is not None
+    link, company, location = item
+    card = Node(f"{link.text}\n{company.text}\n{location.text}", attributes=item.attrib)
+    anchor = Node(link.text, attributes=link.attrib)
+    anchor.children[OFFER_CONTAINER] = Locator(card)
+    card.children = {
+        OFFER_LINK: Locator(anchor),
+        OLD_CARD_COMPANY: Locator(Node(company.text)),
+        OLD_CARD_LOCATION: Locator(Node(location.text)),
     }
-    return FakeCard(attributes, texts)
+    return card, anchor
 
 
-def _board(
-    tmp_path: Path, page: FakePage, *, launch_error: Exception | None = None
-) -> tuple[ChromeOfferBoard, FakeContext, FakeBrowser]:
-    context = FakeContext(page)
-    browser = FakeBrowser(context, launch_error=launch_error)
-    board = ChromeOfferBoard(tmp_path / "chrome-profile", playwright_factory=browser)
-    return board, context, browser
-
-
-def _gotos(page: FakePage) -> list[str]:
-    return [arg for name, arg in page.calls if name == "goto"]
-
-
-def test_search_returns_cards_in_page_order(tmp_path: Path) -> None:
-    page = FakePage(
-        cards=[
-            _card(job_id="4001", title="Ingeniero de datos", location="Madrid"),
-            _card(job_id="4002", title="Analista", company="Beta", location="Sevilla"),
-        ]
-    )
-    board, _, _ = _board(tmp_path, page)
-
-    cards = board.search(QUERY)
-
-    assert cards == (
-        OfferCard(
-            offer_id="4001",
-            url="https://www.linkedin.com/jobs/view/4001/",
-            title="Ingeniero de datos",
-            company="Acme",
-            location="Madrid",
-        ),
-        OfferCard(
-            offer_id="4002",
-            url="https://www.linkedin.com/jobs/view/4002/",
-            title="Analista",
-            company="Beta",
-            location="Sevilla",
-        ),
+def board_for(page: Page, path: Path) -> ChromeOfferBoard:
+    return ChromeOfferBoard(
+        path, playwright_factory=Browser(page), pause=lambda _: None
     )
 
 
-def test_search_skips_cards_without_id_title_or_company(tmp_path: Path) -> None:
-    page = FakePage(
-        cards=[
-            _card(job_id="4001", title=None),
-            _card(job_id=None),
-            _card(job_id="4003", location=None),
-        ]
-    )
-    board, _, _ = _board(tmp_path, page)
+def test_interface_order_and_collects_each_scrolled_snapshot(tmp_path: Path) -> None:
+    page = Page()
+    page.snapshots = [
+        [component_card("123"), component_card("124")],
+        [component_card("125")],
+        [component_card("126")],
+    ]
+    with board_for(page, tmp_path).open_reading() as reader:
+        cards = reader.search(QUERY)
 
-    cards = board.search(QUERY)
-
-    assert cards == (
-        OfferCard(
-            offer_id="4003",
-            url="https://www.linkedin.com/jobs/view/4003/",
-            title="Ingeniero de datos",
-            company="Acme",
-            location=None,
-        ),
-    )
-
-
-@pytest.mark.parametrize(
-    "changes",
-    [
-        {"job_id": "   "},
-        {"title": "   "},
-        {"company": " \n "},
-    ],
-)
-def test_search_skips_card_with_blank_field(
-    tmp_path: Path, changes: dict[str, str]
-) -> None:
-    # CB-01: un campo obligatorio solo con espacios no llega a `OfferCard`.
-    page = FakePage(cards=[_card(**changes), _card(job_id="4002")])
-    board, _, _ = _board(tmp_path, page)
-
-    cards = board.search(QUERY)
-
-    assert [card.offer_id for card in cards] == ["4002"]
-
-
-def test_search_collapses_inner_spaces_in_card_text(tmp_path: Path) -> None:
-    page = FakePage(
-        cards=[_card(title="  Ingeniero \n de   datos ", location=" Madrid,\n España ")]
-    )
-    board, _, _ = _board(tmp_path, page)
-
-    (card,) = board.search(QUERY)
-
-    assert card.title == "Ingeniero de datos"
-    assert card.location == "Madrid, España"
-
-
-def test_search_without_cards_returns_empty(tmp_path: Path) -> None:
-    board, _, _ = _board(tmp_path, FakePage(cards=[]))
-
-    assert board.search(QUERY) == ()
-
-
-def test_search_drops_repeated_offer_ids_keeping_page_order(tmp_path: Path) -> None:
-    # Escenario 1 y CB-01: el `div` interior repite el id de su `li` con otro texto.
-    page = FakePage(
-        cards=[
-            _card(job_id="4001", title="Ingeniero de datos", location="Madrid"),
-            _card(job_id="4002", title="Analista", company="Beta", location="Sevilla"),
-            _card(job_id="4001", title="Otro texto", location="Valencia"),
-            _card(
-                job_id="4003", title="Arquitecta", company="Gamma", location="Bilbao"
-            ),
-        ]
-    )
-    board, _, _ = _board(tmp_path, page)
-
-    cards = board.search(QUERY)
-
-    assert [card.offer_id for card in cards] == ["4001", "4002", "4003"]
-    assert cards[0].title == "Ingeniero de datos"
-    assert cards[0].location == "Madrid"
-
-
-def test_search_keeps_complete_card_after_incomplete_one_with_same_id(
-    tmp_path: Path,
-) -> None:
-    # Escenario 2 y RF-02: la tarjeta incompleta no marca el id como visto.
-    page = FakePage(
-        cards=[
-            _card(job_id="4001", company=None),
-            _card(job_id="4001", title="Ingeniero de datos", company="Acme"),
-        ]
-    )
-    board, _, _ = _board(tmp_path, page)
-
-    cards = board.search(QUERY)
-
-    assert cards == (
-        OfferCard(
-            offer_id="4001",
-            url="https://www.linkedin.com/jobs/view/4001/",
-            title="Ingeniero de datos",
-            company="Acme",
-            location="Madrid, España",
-        ),
-    )
-
-
-def test_search_navigates_once_and_does_not_scroll_or_paginate(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def forbidden_sleep(seconds: float) -> None:
-        raise AssertionError("search no debe esperar de forma artificial")
-
-    monkeypatch.setattr(time, "sleep", forbidden_sleep)
-    page = FakePage(cards=[_card(job_id="4001"), _card(job_id="4002")])
-    board, _, _ = _board(tmp_path, page)
-
-    board.search(QUERY)
-
-    # La página simulada solo define `goto` y `locator`: cualquier scroll o
-    # clic en paginación fallaría con AttributeError.
-    assert _gotos(page) == [SEARCH]
-    assert page.calls == [
-        ("goto", SEARCH),
-        ("locator", CAPTCHA_SELECTOR),
-        ("locator", CARD_SELECTOR),
+    assert [card.offer_id for card in cards] == ["123", "124", "125", "126"]
+    assert cards[0].title == "Backend" and cards[0].url == DETAIL_URL
+    assert page.events == [
+        f"goto {SEARCH_BASE_URL}",
+        "query fill Backend OR Python remote",
+        "query press Enter",
+        f"wait for {RESULTS_URL_GLOB}",
+        "location click",
+        "typeahead fill ",
+        "typeahead fill Málaga",
+        "right place click",
+        "filters click",
+        "date click",
+        "submit click",
+        "wheel 0 800",
+        "wheel 0 800",
+        "wheel 0 800",
     ]
 
 
-@pytest.mark.parametrize("redirect", LOGIN_REDIRECTS)
-def test_search_without_session_fails_with_linkedin_session(
-    tmp_path: Path, redirect: str
+@pytest.mark.parametrize("tier", ["componentkey", "legacy", "link"])
+def test_card_cascade(tmp_path: Path, tier: str) -> None:
+    page = Page()
+    modern = ElementTree.parse(FIXTURES / "job_results_modern.html")
+    modern_card = modern.find(".//div[@role='button']")
+    assert modern_card is not None
+    title, company, location = modern_card.findall("p")
+    page.results = [
+        component_card(
+            modern_card.attrib[CARD_ID_ATTRIBUTE].rsplit("-", 1)[-1],
+            title="".join(title.itertext()),
+            company="".join(company.itertext()),
+        )
+    ]
+    assert location.text == "Málaga"
+    card, anchor = linked_card()
+    page.children[OLD_CARD_SELECTOR] = Locator(card) if tier != "link" else Locator()
+    page.children[OFFER_LINK] = Locator(anchor)
+    if tier != "componentkey":
+        page.results = [component_card("123", company="")]
+    with board_for(page, tmp_path).open_reading() as reader:
+        (found,) = reader.search(QUERY)
+
+    assert (found.title, found.company, found.location, found.url) == (
+        "Backend",
+        "Empresa",
+        "Málaga",
+        DETAIL_URL,
+    )
+
+
+def test_legacy_fallback_requires_the_positive_marker(tmp_path: Path) -> None:
+    page = Page()
+    page.modern, page.old = False, True
+    page.results = []
+    page.children[OLD_CARD_SELECTOR] = Locator(linked_card()[0])
+    with board_for(page, tmp_path).open_reading() as reader:
+        (card,) = reader.search(QUERY)
+
+    assert card.url == DETAIL_URL
+    assert [event for event in page.events if event.startswith("goto ")] == [
+        f"goto {SEARCH_BASE_URL}",
+        f"goto {search_url(QUERY)}",
+    ]
+
+
+@pytest.mark.parametrize("reason", ["timeout", "unknown", "other-host", "other-path"])
+def test_no_fallback_after_timeout_or_unrecognized_page(
+    tmp_path: Path, reason: str
 ) -> None:
-    page = FakePage(cards=[_card()], redirect_to=redirect)
-    board, context, _ = _board(tmp_path, page)
-
-    with pytest.raises(DomainError) as raised:
-        board.search(QUERY)
-
-    error = raised.value
-    assert error.code == "linkedin.session"
-    assert error.kind is Kind.UNAVAILABLE
-    assert error.source == "linkedin.com"
-    assert ("locator", CARD_SELECTOR) not in page.calls
-    assert context.closed
-
-
-def test_search_fails_on_captcha(tmp_path: Path) -> None:
-    page = FakePage(cards=[_card()], captcha=True)
-    board, context, _ = _board(tmp_path, page)
-
-    with pytest.raises(DomainError) as raised:
-        board.search(QUERY)
-
-    error = raised.value
-    assert error.code == "linkedin.captcha"
-    assert error.kind is Kind.UNAVAILABLE
-    assert error.source == "linkedin.com"
-    assert _gotos(page) == [SEARCH]
-    assert ("locator", CARD_SELECTOR) not in page.calls
-    # RNF-04: el mensaje no lleva la búsqueda ni el texto de la página.
-    assert QUERY.role not in str(error)
-    assert SEARCH not in str(error)
-    assert context.closed
-
-
-def test_search_fails_on_verification(tmp_path: Path) -> None:
-    checkpoint = "https://www.linkedin.com/checkpoint/challenge/abc"
-    page = FakePage(cards=[_card()], redirect_to=checkpoint)
-    board, context, _ = _board(tmp_path, page)
-
-    with pytest.raises(DomainError) as raised:
-        board.search(QUERY)
-
-    error = raised.value
-    assert error.code == "linkedin.verification"
-    assert error.kind is Kind.UNAVAILABLE
-    assert error.source == "linkedin.com"
-    assert _gotos(page) == [SEARCH]
-    assert ("locator", CARD_SELECTOR) not in page.calls
-    assert context.closed
-
-
-def test_search_closes_context_on_success_and_on_error(tmp_path: Path) -> None:
-    board, context, browser = _board(tmp_path, FakePage(cards=[_card()]))
-    board.search(QUERY)
-    assert context.closed
-    assert browser.exited
-
-    board, context, browser = _board(tmp_path, FakePage(redirect_to=LOGIN_REDIRECTS[0]))
-    with pytest.raises(DomainError):
-        board.search(QUERY)
-    assert context.closed
-    assert browser.exited
-
-
-def test_search_lets_navigation_errors_through(tmp_path: Path) -> None:
-    # CB-06: un tiempo agotado no es de dominio; sube tal cual y cierra el contexto.
-    page = FakePage(cards=[_card()], goto_error=TimeoutError("navigation timeout"))
-    board, context, browser = _board(tmp_path, page)
-
-    with pytest.raises(TimeoutError):
-        board.search(QUERY)
-
-    assert context.closed
-    assert browser.exited
-
-
-def test_search_lets_launch_errors_through(tmp_path: Path) -> None:
-    # CB-06: Chrome ya abierto con el perfil sube tal cual.
-    launch_error = RuntimeError("Chrome ya abierto")
-    board, _, browser = _board(tmp_path, FakePage(), launch_error=launch_error)
-
-    with pytest.raises(RuntimeError) as raised:
-        board.search(QUERY)
-
-    assert raised.value is launch_error
-    assert browser.exited
-
-
-def test_search_uses_the_same_chrome_profile_as_the_session(tmp_path: Path) -> None:
-    profile = tmp_path / "chrome-profile"
-    board_browser = FakeBrowser(FakeContext(FakePage(cards=[_card()])))
-    session_browser = FakeBrowser(FakeContext(FakePage()))
-
-    ChromeOfferBoard(profile, playwright_factory=board_browser).search(QUERY)
-    ChromeLinkedInSession(profile, playwright_factory=session_browser).check()
-
-    board_args, board_kwargs = board_browser.playwright.launches[0]
-    session_args, session_kwargs = session_browser.playwright.launches[0]
-    assert board_args == session_args == (str(profile),)
-    assert board_kwargs == session_kwargs == {"channel": "chrome", "headless": False}
-
-
-def test_open_offer_returns_offer_with_all_published_data(tmp_path: Path) -> None:
-    # CB-03: el texto se normaliza (espacios y saltos), sin quitar palabras.
-    texts = {
-        **FULL_TEXTS,
-        PAGE_TITLE: "(3) Ingeniero \n de   datos | Acme | LinkedIn",
-        DETAIL_DESCRIPTION_SELECTOR: "Experiencia  con\nSQL y Python.",
-    }
-    page = FakePage(texts=texts)
-    board, context, _ = _board(tmp_path, page)
-
-    offer = board.open_offer(DETAIL_URL)
-
-    assert offer == Offer(
-        offer_id="4001",
-        url=DETAIL_URL,
-        title="Ingeniero de datos",
-        company="Acme",
-        description="Experiencia con SQL y Python.",
-        location="Madrid, España",
-        modality=Modality.REMOTE,
-        contract_type="Jornada completa",
-    )
-    # RF-08: una sola navegación, y espera a que la página pinte la descripción.
-    assert _gotos(page) == [DETAIL_URL]
-    assert ("wait", f"{DETAIL_DESCRIPTION_SELECTOR}:{DETAIL_WAIT_MS}") in page.calls
-    assert context.closed
-
-
-def test_open_offer_leaves_unpublished_fields_empty(tmp_path: Path) -> None:
-    # CB-02: un campo opcional solo con espacios cuenta como no publicado.
-    texts = {
-        **REQUIRED_TEXTS,
-        DETAIL_LOCATION_SELECTOR: "   ",
-        DETAIL_CONTRACT_TYPE_SELECTOR: " \n ",
-    }
-    board, _, _ = _board(tmp_path, FakePage(texts=texts))
-
-    offer = board.open_offer(DETAIL_URL)
-
-    assert offer == Offer(
-        offer_id="4001",
-        url=DETAIL_URL,
-        title="Ingeniero de datos",
-        company="Acme",
-        description="Buscamos perfil con experiencia.",
-    )
-    assert offer.location is None
-    assert offer.modality is None
-    assert offer.seniority is None
-    assert offer.contract_type is None
-    assert offer.sector is None
-    assert offer.salary_min is None
-    assert offer.salary_max is None
-    assert offer.required_languages == ()
+    page = Page()
+    page.modern = reason == "timeout"
+    page.old = reason != "unknown"
+    page.timeout_for_results = reason == "timeout"
+    if reason == "other-host":
+        page.redirects[SEARCH_BASE_URL] = "https://example.com/jobs/search/"
+    if reason == "other-path":
+        page.redirects[SEARCH_BASE_URL] = "https://www.linkedin.com/feed/"
+    with (
+        board_for(page, tmp_path).open_reading() as reader,
+        pytest.raises(DomainError, match="linkedin.search"),
+    ):
+        reader.search(QUERY)
+    assert f"goto {search_url(QUERY)}" not in page.events
 
 
 @pytest.mark.parametrize(
-    ("published", "expected"),
+    ("url", "title", "expected"),
     [
-        ("Remote", Modality.REMOTE),
-        ("Remoto", Modality.REMOTE),
-        ("Hybrid", Modality.HYBRID),
-        ("Híbrido", Modality.HYBRID),
-        ("Hibrido", Modality.HYBRID),
-        ("Presencial", Modality.ONSITE),
-        ("On-site", Modality.ONSITE),
-        ("Onsite", Modality.ONSITE),
-        ("Semipresencial", None),
-        ("Híbrido (2 días remoto)", None),
-        ("Flexible", None),
-        ("", None),
+        ("https://www.linkedin.com/login?private=1#fragment", "", "session_closed"),
+        ("https://www.linkedin.com/authwall?private=1", "", "session_closed"),
+        ("https://www.linkedin.com/checkpoint?private=1", "", "checkpoint"),
+        ("https://www.linkedin.com/jobs/search/?uc=scraping", "", "captcha"),
+        (SEARCH_BASE_URL, "Unusual activity", "unusual_activity"),
+        (SEARCH_BASE_URL, "Cuenta restringida", "restricted"),
     ],
 )
-def test_open_offer_maps_modality(
-    tmp_path: Path, published: str, expected: Modality | None
+def test_risk_stops_before_fallback(
+    tmp_path: Path, url: str, title: str, expected: str
 ) -> None:
-    texts = {**REQUIRED_TEXTS, DETAIL_MODALITY_SELECTOR: published}
-    board, _, _ = _board(tmp_path, FakePage(texts=texts))
+    page = Page()
+    page.modern, page.old = False, True
+    page.page_title = title
+    page.redirects[SEARCH_BASE_URL] = url
+    with (
+        board_for(page, tmp_path).open_reading() as reader,
+        pytest.raises(DomainError, match="linkedin.risk") as raised,
+    ):
+        reader.search(QUERY)
 
-    offer = board.open_offer(DETAIL_URL)
-
-    assert offer.modality is expected
-
-
-@pytest.mark.parametrize("word", list(MODALITY_WORDS))
-@pytest.mark.parametrize(
-    "case", [str.lower, str.upper], ids=["minusculas", "mayusculas"]
-)
-def test_modality_selector_matches_every_modality_word(word: str, case: Any) -> None:
-    # Escenario 3 y RF-06: la expresión sale de MODALITY_WORDS y cubre cada palabra.
-    assert MODALITY_LABEL_PATTERN in DETAIL_MODALITY_SELECTOR
-    assert re.fullmatch(MODALITY_LABEL_PATTERN, case(word), re.IGNORECASE)
+    assert raised.value.field == expected
+    assert raised.value.source == url.split("?")[0]
+    assert page.events == [f"goto {SEARCH_BASE_URL}"]
 
 
-@pytest.mark.parametrize(
-    "phrase",
-    [
-        "Trabajo remoto",  # Escenario 4: frase que contiene una palabra
-        "remote-first",  # CB-01: el guion no hace de etiqueta
-        "Semipresencial",  # Escenario 4: palabra dentro de otra
-    ],
-)
-def test_modality_selector_ignores_phrases(phrase: str) -> None:
-    # Escenario 4 y RF-07: solo la etiqueta entera coincide.
-    assert re.fullmatch(MODALITY_LABEL_PATTERN, phrase, re.IGNORECASE) is None
+@pytest.mark.parametrize("visible", [True, False, None])
+def test_challenge_frames_and_telemetry(tmp_path: Path, visible: bool | None) -> None:
+    page = Page()
+    telemetry = "https://www.google.com/recaptcha/enterprise/anchor"
+    page.frames += [
+        Frame(telemetry, True),
+        Frame("https://example.com/captcha", visible),
+    ]
+    page.children[CAPTCHA_SELECTOR] = Locator(Node(attributes={"src": telemetry}))
+    with board_for(page, tmp_path).open_reading() as reader:
+        if visible is False:
+            assert reader.search(QUERY)
+        else:
+            with pytest.raises(DomainError, match="linkedin.risk") as raised:
+                reader.search(QUERY)
+            assert raised.value.field == "challenge_frame"
 
 
-@pytest.mark.parametrize(
-    ("redirect", "captcha", "code"),
-    [
-        (LOGIN_REDIRECTS[0], False, "linkedin.session"),
-        (CHECKPOINT, False, "linkedin.verification"),
-        (None, True, "linkedin.captcha"),
-    ],
-)
-def test_open_offer_fails_without_session_verification_or_captcha(
-    tmp_path: Path, redirect: str | None, captcha: bool, code: str
-) -> None:
-    page = FakePage(texts=FULL_TEXTS, redirect_to=redirect, captcha=captcha)
-    board, context, _ = _board(tmp_path, page)
+def test_captcha_selector_in_detail_stops_before_reading(tmp_path: Path) -> None:
+    page = Page()
+    page.children[CAPTCHA_SELECTOR] = Locator(Node())
+    with (
+        board_for(page, tmp_path).open_reading() as reader,
+        pytest.raises(DomainError, match="linkedin.risk") as raised,
+    ):
+        reader.open_offer(make_card("123"))
 
-    with pytest.raises(DomainError) as raised:
-        board.open_offer(DETAIL_URL)
+    assert raised.value.field == "captcha"
+    assert page.events == [f"goto {DETAIL_URL}"]
 
-    error = raised.value
-    assert error.code == code
-    assert error.kind is Kind.UNAVAILABLE
-    assert error.source == "linkedin.com"
-    # Ningún campo de la oferta se lee; solo se comprueba el captcha.
-    assert all(
-        selector == CAPTCHA_SELECTOR
-        for name, selector in page.calls
-        if name == "locator"
+
+def test_location_clears_the_previous_value_before_searching(tmp_path: Path) -> None:
+    page = Page()
+    editor_value = "Spain"
+    values = []
+
+    def edit(action: str) -> None:
+        nonlocal editor_value
+        typed = action.removeprefix("fill ")
+        editor_value = editor_value + typed if typed else ""
+        values.append(editor_value)
+        page.children[LOCATION_OPTION] = (
+            Locator(page.control("eu", "European Union"))
+            if editor_value == "Europe"
+            else Locator()
+        )
+
+    page.children[LOCATION_INPUT] = Locator(Node(on_action=edit))
+
+    with board_for(page, tmp_path).open_reading() as reader:
+        assert reader.search(replace(QUERY, location="Europe"))
+
+    assert values == ["", "Europe"]
+    assert "eu click" in page.events
+
+
+def test_location_finds_visible_suggestions_without_geo_id(tmp_path: Path) -> None:
+    page = Page()
+    page.children[LOCATION_OPTION] = Locator()
+    popup = Node()
+    editor = page.children[LOCATION_INPUT].first
+    editor.children[LOCATION_POPUP] = Locator(popup)
+    popup.children[LOCATION_POPUP_OPTION] = Locator(
+        page.control("clear", ""),
+        page.control("eu", "European Union"),
+        page.control("eea", "European Economic Area"),
+        page.control("emea", "EMEA"),
+        page.control("single market", "European Single Market"),
     )
-    assert context.closed
+
+    with board_for(page, tmp_path).open_reading() as reader:
+        assert reader.search(replace(QUERY, location="Europe"))
+
+    assert "typeahead fill Europe" in page.events
+    assert "eu click" in page.events
+    assert "eea click" not in page.events
+    assert "clear click" not in page.events
+
+
+def test_location_must_match_a_suggestion(tmp_path: Path) -> None:
+    page = Page()
+    page.children[LOCATION_OPTION] = Locator(page.control("wrong", "Granada"))
+    with (
+        board_for(page, tmp_path).open_reading() as reader,
+        pytest.raises(DomainError, match="linkedin.location_not_found"),
+    ):
+        reader.search(QUERY)
+
+    assert "wrong click" not in page.events
+    assert "filters click" not in page.events
+
+
+@pytest.mark.parametrize("updating", [False, True])
+def test_absent_or_updating_counter_is_unstable(tmp_path: Path, updating: bool) -> None:
+    page = Page()
+    page.updating = updating
+    page.counter = "1 resultado" if updating else ""
+    with (
+        board_for(page, tmp_path).open_reading() as reader,
+        pytest.raises(DomainError, match="linkedin.unstable"),
+    ):
+        reader.search(QUERY)
+    assert not any(event.startswith("wheel") for event in page.events)
+
+
+@pytest.mark.parametrize(
+    ("count", "code"), [("0 resultados", None), ("1 resultado", "linkedin.malformed")]
+)
+def test_empty_results_and_unreadable_cards(
+    tmp_path: Path, count: str, code: str | None
+) -> None:
+    page = Page()
+    if code is None:
+        empty = ElementTree.parse(FIXTURES / "job_results_empty.html")
+        assert empty.findtext(".//div/p") == count
+    page.counter = count
+    page.results = []
+    with board_for(page, tmp_path).open_reading() as reader:
+        if code is None:
+            assert reader.search(QUERY) == ()
+        else:
+            with pytest.raises(DomainError, match=code):
+                reader.search(QUERY)
+
+
+def test_detail_extracts_company_signals_and_keeps_current_detail_fields(
+    tmp_path: Path,
+) -> None:
+    page = Page()
+    page.detail()
+    page.children[DETAIL_DESCRIPTION_SELECTOR] = Locator(
+        Node("Requisitos\nPuesto  Python y SQL.\n\nSe ofrece trabajo remoto.")
+    )
+    with board_for(page, tmp_path).open_reading() as reader:
+        offer = reader.open_offer(make_card("123"))
+
+    assert offer.title == "Backend Developer"
+    assert (
+        offer.description
+        == "Requisitos\nPuesto Python y SQL.\n\nSe ofrece trabajo remoto."
+    )
+    assert offer.location == "Villaejemplo"
+    assert offer.modality is Modality.REMOTE
+    assert offer.contract_type == "Jornada completa"
+    assert offer.company_size == (51, 200)
+    assert offer.company_trust_signals == (
+        CompanyTrustSignal.VERIFIED_PAGE,
+        CompanyTrustSignal.EMPLOYEE_COUNT,
+        CompanyTrustSignal.COMPANY_AGE,
+        CompanyTrustSignal.REPOST,
+    )
+    assert offer.salary_min is offer.salary_max is offer.seniority is None
+
+
+@pytest.mark.parametrize(
+    ("word", "modality"), list(MODALITY_WORDS.items()) + [("Modalidad remota", None)]
+)
+def test_detail_modality_uses_exact_words(
+    tmp_path: Path, word: str, modality: Modality | None
+) -> None:
+    page = Page()
+    page.detail(fixture="job_detail_no_signals.html")
+    page.children[DETAIL_MODALITY_SELECTOR] = Locator(Node(word))
+    page.children[DETAIL_CONTRACT_TYPE_SELECTOR] = Locator()
+    page.children[DETAIL_LOCATION_SELECTOR] = Locator()
+    with board_for(page, tmp_path).open_reading() as reader:
+        offer = reader.open_offer(make_card("123", location=None))
+
+    assert offer.modality is modality
+    assert offer.contract_type is offer.company_size is offer.location is None
+    assert offer.company_trust_signals == ()
 
 
 @pytest.mark.parametrize(
     ("selector", "field"),
     [
-        (PAGE_TITLE, "title"),
-        (DETAIL_COMPANY_SELECTOR, "company"),
         (DETAIL_DESCRIPTION_SELECTOR, "description"),
+        (DETAIL_COMPANY_SELECTOR, "company"),
     ],
 )
-@pytest.mark.parametrize("value", [None, "   "], ids=["ausente", "vacio"])
-def test_open_offer_fails_when_required_field_is_missing(
-    tmp_path: Path, selector: str, field: str, value: str | None
+def test_invalid_detail_without_required_fields(
+    tmp_path: Path, selector: str, field: str
 ) -> None:
-    texts = {k: v for k, v in REQUIRED_TEXTS.items() if k != selector}
-    if value is not None:
-        texts[selector] = value
-    board, context, _ = _board(tmp_path, FakePage(texts=texts))
-
-    with pytest.raises(DomainError) as raised:
-        board.open_offer(DETAIL_URL)
-
-    error = raised.value
-    assert error.code == "offer.invalid"
-    assert error.field == field
-    # RNF-02: el mensaje no lleva la URL.
-    assert DETAIL_URL not in str(error)
-    assert context.closed
+    page = Page()
+    page.detail()
+    del page.children[selector]
+    with (
+        board_for(page, tmp_path).open_reading() as reader,
+        pytest.raises(DomainError, match="offer.invalid") as raised,
+    ):
+        reader.open_offer(make_card("123"))
+    assert raised.value.field == field
 
 
-def test_open_offer_does_not_invent_offer_after_redirect(tmp_path: Path) -> None:
-    # CB-04: una redirección que no es login ni verificación, sin datos, no inventa la oferta.
-    redirect = "https://www.linkedin.com/jobs/search/?keywords=ingeniero"
-    page = FakePage(texts={}, redirect_to=redirect)
-    board, context, _ = _board(tmp_path, page)
-
-    with pytest.raises(DomainError) as raised:
-        board.open_offer(DETAIL_URL)
-
-    assert raised.value.code == "offer.invalid"
-    assert raised.value.field == "title"
-    assert context.closed
-
-
-@pytest.mark.parametrize(
-    ("url", "offer_id"),
-    [
-        (DETAIL_URL, "4001"),
-        # CB-01: parámetros de consulta y texto antes del número.
-        ("https://www.linkedin.com/jobs/view/titulo-4001/?x=1", "4001"),
-    ],
-)
-def test_open_offer_extracts_offer_id_from_url(
-    tmp_path: Path, url: str, offer_id: str
+def test_detail_cannot_take_data_from_another_offer_after_redirect(
+    tmp_path: Path,
 ) -> None:
-    board, _, _ = _board(tmp_path, FakePage(texts=FULL_TEXTS))
-
-    offer = board.open_offer(url)
-
-    assert offer.offer_id == offer_id
-    assert offer.url == url
-
-
-@pytest.mark.parametrize(
-    "url",
-    [
-        "https://www.linkedin.com/jobs/search/",
-        "https://www.linkedin.com/jobs/view/abc/",
-    ],
-)
-def test_open_offer_fails_without_offer_id_in_url(tmp_path: Path, url: str) -> None:
-    page = FakePage(texts=FULL_TEXTS)
-    board, _, browser = _board(tmp_path, page)
-
-    with pytest.raises(DomainError) as raised:
-        board.open_offer(url)
-
-    assert raised.value.code == "offer.invalid"
+    page = Page()
+    page.detail()
+    page.redirects[DETAIL_URL] = "https://www.linkedin.com/jobs/view/432"
+    with (
+        board_for(page, tmp_path).open_reading() as reader,
+        pytest.raises(DomainError, match="offer.invalid") as raised,
+    ):
+        reader.open_offer(make_card("123"))
     assert raised.value.field == "offer_id"
-    # El identificador se valida antes de abrir Chrome.
-    assert browser.playwright.launches == []
-    assert _gotos(page) == []
 
 
-def test_open_offer_closes_context_when_navigation_fails(tmp_path: Path) -> None:
-    page = FakePage(texts=FULL_TEXTS, goto_error=TimeoutError("navigation timeout"))
-    board, context, browser = _board(tmp_path, page)
-
-    with pytest.raises(TimeoutError):
-        board.open_offer(DETAIL_URL)
-
-    assert context.closed
-    assert browser.exited
-
-
-@pytest.mark.parametrize(
-    ("page_title", "expected"),
-    [
-        ("Data | Engineer | Acme | LinkedIn", "Data | Engineer"),
-        ("(12) Ingeniero | Acme | LinkedIn", "Ingeniero"),
-        ("LinkedIn", None),
-        ("", None),
-    ],
-)
-def test_open_offer_reads_the_title_from_the_page_title(
-    tmp_path: Path, page_title: str, expected: str | None
-) -> None:
-    texts = {**REQUIRED_TEXTS, PAGE_TITLE: page_title}
-    board, _, _ = _board(tmp_path, FakePage(texts=texts))
-
-    if expected is None:
-        with pytest.raises(DomainError) as raised:
-            board.open_offer(DETAIL_URL)
-        assert raised.value.field == "title"
-    else:
-        assert board.open_offer(DETAIL_URL).title == expected
-
-
-def test_open_offer_reads_the_location_before_the_first_separator(
+def test_one_context_and_one_thread_for_session_search_and_details(
     tmp_path: Path,
 ) -> None:
-    texts = {**REQUIRED_TEXTS, DETAIL_LOCATION_SELECTOR: " · Hace 1 semana"}
-    board, _, _ = _board(tmp_path, FakePage(texts=texts))
+    page = Page()
+    browser = Browser(page)
+    session = ChromeLinkedInSession(tmp_path, playwright_factory=browser)
+    board = ChromeOfferBoard(
+        tmp_path,
+        playwright_factory=browser,
+        session=session,
+        pause=lambda _: None,
+    )
 
-    assert board.open_offer(DETAIL_URL).location is None
+    def read() -> None:
+        with board.open_reading() as reader:
+            session.check()
+            (card,) = reader.search(QUERY)
+            page.detail()
+            assert reader.open_offer(card).offer_id == "123"
 
+    async def from_notebook() -> None:
+        run_outside_event_loop(read)
+        assert page.threads != {get_ident()}
 
-def test_open_offer_fails_with_offer_invalid_when_page_never_renders(
-    tmp_path: Path,
-) -> None:
-    # La espera agotada no sube como error de Playwright: la oferta queda inválida.
-    page = FakePage(texts={}, render_timeout=True)
-    board, context, _ = _board(tmp_path, page)
+    asyncio.run(from_notebook())
 
-    with pytest.raises(DomainError) as raised:
-        board.open_offer(DETAIL_URL)
-
-    assert raised.value.code == "offer.invalid"
-    assert context.closed
-
-
-def test_search_and_open_offer_work_inside_an_event_loop(tmp_path: Path) -> None:
-    # Escenario 1: con un bucle en marcha, search y open_offer terminan igual que fuera.
-    page = FakePage(cards=[_card()], texts=FULL_TEXTS)
-    context = FakeContext(page)
-    browser = LoopSensitiveBrowser(context)
-    board = ChromeOfferBoard(tmp_path / "chrome-profile", playwright_factory=browser)
-
-    async def call_inside_loop() -> tuple[tuple[OfferCard, ...], Offer]:
-        return board.search(QUERY), board.open_offer(DETAIL_URL)
-
-    cards, offer = asyncio.run(call_inside_loop())
-
-    assert [card.offer_id for card in cards] == ["4001"]
-    assert offer.offer_id == "4001"
-    assert offer.title == "Ingeniero de datos"
-    assert _gotos(page) == [SEARCH, DETAIL_URL]
-    assert context.closed
-    assert browser.exited
+    assert browser.launches == [(str(tmp_path), "chrome", False)]
+    assert browser.pages == 1 and browser.closed
+    assert len(page.threads) == 1
+    assert page.events[:2] == [f"goto {FEED_URL}", f"goto {SEARCH_BASE_URL}"]

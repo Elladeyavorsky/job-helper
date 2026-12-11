@@ -20,13 +20,17 @@ def test_pyyaml_is_runtime_dependency() -> None:
     assert "pyyaml" not in _names(PYPROJECT["dependency-groups"]["dev"])
 
 
-@pytest.mark.parametrize(
-    "name", ["langchain-core", "langchain-ollama", "ollama", "httpx", "langsmith"]
-)
-def test_langchain_and_ollama_are_runtime_dependencies(name: str) -> None:
-    # Escenario 18
+@pytest.mark.parametrize("name", ["ollama", "httpx"])
+def test_memory_clients_are_runtime_dependencies(name: str) -> None:
     assert name in _names(PYPROJECT["project"]["dependencies"])
     assert name not in _names(PYPROJECT["dependency-groups"]["dev"])
+
+
+def test_scoring_packages_are_absent_from_dependencies() -> None:
+    names = _names(
+        PYPROJECT["project"]["dependencies"] + PYPROJECT["dependency-groups"]["dev"]
+    )
+    assert names.isdisjoint({"langchain-core", "langchain-ollama", "langsmith"})
 
 
 def test_python_dotenv_is_runtime_dependency() -> None:
@@ -47,7 +51,7 @@ def test_package_does_not_import_dotenv() -> None:
     ] == []
 
 
-def test_contract_keeps_ollama_in_ai_adapter() -> None:
+def test_contract_keeps_ollama_in_memory_adapter() -> None:
     # Escenario 18 y RNF-01
     [contract] = [
         contract
@@ -57,15 +61,24 @@ def test_contract_keeps_ollama_in_ai_adapter() -> None:
 
     assert contract["type"] == "forbidden"
     assert contract["source_modules"] == ["job_helper"]
-    assert {"langchain_core", "langchain_ollama"} <= set(contract["forbidden_modules"])
     assert {
         entry for entry in contract["ignore_imports"] if entry.endswith(" -> ollama")
     } == {
-        "job_helper.infrastructure.ai -> ollama",
-        "job_helper.infrastructure.ai.** -> ollama",
         "job_helper.infrastructure.memory -> ollama",
         "job_helper.infrastructure.memory.** -> ollama",
     }
+
+
+def test_contract_forbids_langchain_imports() -> None:
+    contracts = PYPROJECT["tool"]["importlinter"]["contracts"]
+    assert any(
+        contract["type"] == "forbidden"
+        and contract["source_modules"] == ["job_helper"]
+        and {"langchain", "langchain_core", "langchain_ollama", "langsmith"}
+        <= set(contract.get("forbidden_modules", ()))
+        and not contract.get("ignore_imports")
+        for contract in contracts
+    )
 
 
 def test_contract_keeps_memory_libraries_in_memory_adapter() -> None:

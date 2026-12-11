@@ -3,34 +3,60 @@
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 
+from job_helper.domain.company import CompanySizeRange, CompanyTrustSignal
 from job_helper.domain.errors import fail
 from job_helper.domain.modality import Modality
+from job_helper.domain.seniority import Seniority
+
+# Topes duros: ningún criterio puede pasar de ellos.
+HARD_MAX_SEARCHES = 3
+HARD_MAX_OFFERS_OPENED = 30
+HARD_MAX_OFFERS_OPENED_PER_DAY = 60
+
+# Texto de la modalidad que se añade a la consulta de una búsqueda.
+_MODALITY_QUERY_WORDS = {
+    Modality.REMOTE: "remote",
+    Modality.HYBRID: "hybrid",
+    Modality.ONSITE: "on-site",
+}
 
 
 @dataclass(frozen=True, kw_only=True)
 class Search:
-    """Búsqueda de unos roles en unos lugares."""
+    """Búsqueda de unos roles en unos lugares; cada lugar es una búsqueda en LinkedIn."""
 
     roles: tuple[str, ...]
     locations: tuple[str, ...]
     modality: Modality
     posted_within: str
+    max_offers_opened: int | None = None
 
     def __post_init__(self) -> None:
         if not self.roles:
             fail("criteria", "invalid", field="roles")
         if not self.locations:
             fail("criteria", "invalid", field="locations")
+        if self.max_offers_opened is not None:
+            if self.max_offers_opened < 1:
+                fail("criteria", "invalid", field="max_offers_opened")
+            if self.max_offers_opened > HARD_MAX_OFFERS_OPENED:
+                fail("criteria", "limit_exceeded", field="max_offers_opened")
 
 
 @dataclass(frozen=True, kw_only=True)
 class SearchQuery:
-    """Una pareja de rol y lugar de una búsqueda."""
+    """Una búsqueda en LinkedIn: todos los roles de una búsqueda en uno de sus lugares."""
 
-    role: str
+    roles: tuple[str, ...]
     location: str
     modality: Modality
     posted_within: str
+    max_offers_opened: int | None = None
+
+    @property
+    def keywords(self) -> str:
+        """Texto que se escribe en el buscador: los roles unidos con OR y la modalidad."""
+        return f"{' OR '.join(self.roles)} {_MODALITY_QUERY_WORDS[self.modality]}"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -41,48 +67,54 @@ class Limits:
     max_offers_opened: int
     max_offers_opened_per_day: int
     fit_threshold: int
+    hybrid_stack_threshold: int | None = None
 
     def __post_init__(self) -> None:
-        if self.max_searches < 1:
-            fail("criteria", "invalid", field="max_searches")
-        if self.max_offers_opened < 1:
-            fail("criteria", "invalid", field="max_offers_opened")
-        if self.max_offers_opened_per_day < 1:
-            fail("criteria", "invalid", field="max_offers_opened_per_day")
+        caps = {
+            "max_searches": HARD_MAX_SEARCHES,
+            "max_offers_opened": HARD_MAX_OFFERS_OPENED,
+            "max_offers_opened_per_day": HARD_MAX_OFFERS_OPENED_PER_DAY,
+        }
+        for name, cap in caps.items():
+            value = getattr(self, name)
+            if value < 1:
+                fail("criteria", "invalid", field=name)
+            if value > cap:
+                fail("criteria", "limit_exceeded", field=name)
         if not 0 <= self.fit_threshold <= 100:
             fail("criteria", "invalid", field="fit_threshold")
+        if self.hybrid_stack_threshold is not None and not (
+            0 <= self.hybrid_stack_threshold <= 100
+        ):
+            fail("criteria", "invalid", field="hybrid_stack_threshold")
 
 
 @dataclass(frozen=True, kw_only=True)
 class SalaryPreference:
-    """Salario en euros brutos al año; el rango deseado va de menor a mayor."""
+    """Salario en euros brutos al año: el mínimo aceptable y el deseado."""
 
     minimum: float
-    desired: tuple[float, float]
+    desired: float
 
     def __post_init__(self) -> None:
         if self.minimum < 0:
             fail("criteria", "invalid", field="minimum")
-        low, high = self.desired
-        if low < 0 or high < 0:
+        if self.desired < 0:
             fail("criteria", "invalid", field="desired")
-        if low > high:
-            fail("criteria", "order", field="desired")
+        if self.minimum > self.desired:
+            fail("criteria", "order", field="minimum")
 
 
 @dataclass(frozen=True, kw_only=True)
 class Preferences:
     """Preferencias con las que se puntúa una oferta."""
 
-    levels: tuple[str, ...]
-    modalities: tuple[Modality, ...]
-    hybrid_locations: tuple[str, ...]
+    locations: tuple[str, ...]
+    desired_seniority: Seniority
     salary: SalaryPreference
-    company_types: tuple[str, ...]
-    prefers_own_product: bool
-    sectors: tuple[str, ...]
-    contract_preferred: str
-    contract_accepted: tuple[str, ...]
+    company_size: tuple[CompanySizeRange, ...]
+    company_trust_signals: tuple[CompanyTrustSignal, ...]
+    remote_locations: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -91,42 +123,38 @@ class Exclusions:
 
     seniority: tuple[str, ...]
     modalities: tuple[Modality, ...]
-    hybrid_outside_preferred_locations: bool
+    outside_preferred_locations: bool
     salary_below_minimum: bool
     title_words: tuple[str, ...]
     description_words: tuple[str, ...]
+    technologies: tuple[str, ...]
+    companies: tuple[str, ...]
     sectors: tuple[str, ...]
     contract_types: tuple[str, ...]
-
-
-@dataclass(frozen=True, kw_only=True)
-class ModelGuidance:
-    """Indicaciones en texto para el modelo que puntúa."""
-
-    penalize: tuple[str, ...]
+    require_known_modality: bool = False
 
 
 class RubricAspect(StrEnum):
     """Aspectos que se puntúan, en el orden de la rúbrica; sus claves son estables."""
 
-    ROLE_FIT = "role_fit"
     STACK_FIT = "stack_fit"
     SENIORITY = "seniority"
     MODALITY_AND_LOCATION = "modality_and_location"
     SALARY = "salary"
-    COMPANY_AND_SECTOR = "company_and_sector"
+    COMPANY_TRUST = "company_trust"
+    COMPANY_SIZE = "company_size"
 
 
 @dataclass(frozen=True, kw_only=True)
 class Rubric:
     """Peso de cada aspecto en la puntuación, sobre 100."""
 
-    role_fit: int
     stack_fit: int
     seniority: int
     modality_and_location: int
     salary: int
-    company_and_sector: int
+    company_trust: int
+    company_size: int
 
     def __post_init__(self) -> None:
         weights = asdict(self)
@@ -143,9 +171,9 @@ class Rubric:
 
 @dataclass(frozen=True, kw_only=True)
 class ScoringRules:
-    """Reglas generales de la puntuación."""
+    """Reglas para los datos que la oferta no publica."""
 
-    missing_data_does_not_penalize: bool
+    missing_salary_does_not_penalize: bool
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -157,7 +185,6 @@ class Criteria:
     preferences: Preferences
     exclusions: Exclusions
     accepted_languages: tuple[str, ...]
-    model_guidance: ModelGuidance
     rubric: Rubric
     rules: ScoringRules
 
@@ -170,21 +197,19 @@ class Criteria:
             fail("criteria", "budget", field="searches")
 
     def planned_searches(self) -> int:
-        """Cada pareja de rol y lugar de una búsqueda cuenta como una."""
-        return sum(
-            len(search.roles) * len(search.locations) for search in self.searches
-        )
+        """Cada lugar de una búsqueda cuenta como una búsqueda en LinkedIn."""
+        return sum(len(search.locations) for search in self.searches)
 
     def search_queries(self) -> tuple[SearchQuery, ...]:
-        """Las búsquedas en orden: cada rol de una búsqueda en cada uno de sus lugares."""
+        """Las búsquedas en orden: todos los roles de una búsqueda en cada lugar."""
         return tuple(
             SearchQuery(
-                role=role,
+                roles=search.roles,
                 location=location,
                 modality=search.modality,
                 posted_within=search.posted_within,
+                max_offers_opened=search.max_offers_opened,
             )
             for search in self.searches
-            for role in search.roles
             for location in search.locations
         )

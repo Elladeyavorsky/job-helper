@@ -113,7 +113,6 @@ def test_criteria_example_has_keys_and_types() -> None:
             "preferences": dict,
             "exclusions": dict,
             "accepted_languages": list,
-            "model_guidance": dict,
             "rubric": dict,
             "rules": dict,
         },
@@ -142,22 +141,16 @@ def test_criteria_example_has_keys_and_types() -> None:
         criteria["preferences"],
         "preferences",
         {
-            "levels": list,
-            "modalities": list,
-            "hybrid_locations": list,
+            "locations": list,
+            "desired_seniority": str,
             "salary": dict,
-            "company_types": list,
-            "prefers_own_product": bool,
-            "sectors": list,
-            "contract_preferred": str,
-            "contract_accepted": list,
+            "company_size": list,
+            "company_trust_signals": list,
         },
     )
     salary = criteria["preferences"]["salary"]
-    _assert_types(salary, "preferences.salary", {"desired": list})
     assert _is_number(salary.get("minimum"))
-    assert len(salary["desired"]) == 2
-    assert all(_is_number(value) for value in salary["desired"])
+    assert _is_number(salary["desired"])
 
     _assert_types(
         criteria["exclusions"],
@@ -165,17 +158,17 @@ def test_criteria_example_has_keys_and_types() -> None:
         {
             "seniority": list,
             "modalities": list,
-            "hybrid_outside_preferred_locations": bool,
+            "outside_preferred_locations": bool,
             "salary_below_minimum": bool,
             "title_words": list,
+            "companies": list,
+            "technologies": list,
             "description_words": list,
             "sectors": list,
             "contract_types": list,
         },
     )
-    _assert_types(criteria["model_guidance"], "model_guidance", {"penalize": list})
-    assert all(isinstance(item, str) for item in criteria["model_guidance"]["penalize"])
-    assert criteria["rules"].get("missing_data_does_not_penalize") is True
+    assert criteria["rules"].get("missing_salary_does_not_penalize") is True
 
 
 def test_criteria_example_limits() -> None:
@@ -195,12 +188,12 @@ def test_criteria_example_rubric_sums_100() -> None:
     rubric = _load_criteria()["rubric"]
 
     assert rubric == {
-        "role_fit": 30,
-        "stack_fit": 20,
+        "stack_fit": 30,
         "seniority": 15,
-        "modality_and_location": 10,
-        "salary": 10,
-        "company_and_sector": 15,
+        "modality_and_location": 15,
+        "salary": 15,
+        "company_trust": 15,
+        "company_size": 10,
     }
     assert all(type(weight) is int for weight in rubric.values())
     assert sum(rubric.values()) == 100
@@ -210,28 +203,22 @@ def test_criteria_example_salary_range() -> None:
     salary = _load_criteria()["preferences"]["salary"]
 
     assert _is_number(salary["minimum"])
-    assert len(salary["desired"]) == 2
-    assert all(_is_number(value) for value in salary["desired"])
-    lowest, highest = salary["desired"]
-    assert lowest <= highest
+    assert _is_number(salary["desired"])
+    assert salary["minimum"] <= salary["desired"]
 
 
 def test_criteria_example_modality_vocabulary() -> None:
     criteria = _load_criteria()
 
     assert {search["modality"] for search in criteria["searches"]} <= MODALITIES
-    assert set(criteria["preferences"]["modalities"]) <= MODALITIES
     assert set(criteria["exclusions"]["modalities"]) <= MODALITIES
 
 
 def test_criteria_example_searches_fit_limit() -> None:
     criteria = _load_criteria()
-    pairs = sum(
-        len(search["roles"]) * len(search["locations"])
-        for search in criteria["searches"]
-    )
+    locations = sum(len(search["locations"]) for search in criteria["searches"])
 
-    assert pairs <= criteria["limits"]["max_searches"]
+    assert locations <= criteria["limits"]["max_searches"]
 
 
 def test_offers_example_has_keys() -> None:
@@ -283,3 +270,8 @@ def test_git_does_not_ignore_templates() -> None:
     templates = ("profile.example.md", "criteria.example.yaml", "offers.example.yaml")
     for name in templates:
         assert _check_ignore(name, "--no-index") == 1, f"git ignora {name}"
+
+
+def test_git_ignores_risk_block_and_database_backups() -> None:
+    assert _ignore_source("data/run-block") == ".gitignore"
+    assert _ignore_source("data/offers.sqlite3.v2-20261211T120000.bak") == ".gitignore"

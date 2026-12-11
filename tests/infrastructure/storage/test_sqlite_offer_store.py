@@ -4,22 +4,26 @@ import json
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
+from support import make_offer
 
 from job_helper.domain import (
     AspectScore,
+    CompanyTrustSignal,
     DomainError,
     OfferIdentity,
     OfferMark,
+    OfferOrigin,
     OfferStatus,
     RubricAspect,
     StoredScore,
     TrackedOffer,
+    known_linkedin_ids,
 )
-from job_helper.infrastructure.storage import SqliteOfferStore
+from job_helper.infrastructure.storage import SqliteOfferStore, sqlite_offer_store
 
 SECRET = "valor-que-no-debe-copiarse"
 SCORE = StoredScore(
@@ -27,8 +31,7 @@ SCORE = StoredScore(
         AspectScore(aspect=aspect, score=80, reason=f"motivo de {aspect.value} ñ")
         for aspect in RubricAspect
     ),
-    total=80.0,
-    fingerprint="huella",
+    total=80,
 )
 
 
@@ -42,6 +45,7 @@ def _tracked(offer_id: str, **changes: object) -> TrackedOffer:
             company="empresa",
             location="Madrid",
         ),
+        origin=OfferOrigin.LOCAL,
         status=OfferStatus.SCORED,
         mark=None,
         first_seen=date(2026, 1, 2),
@@ -118,10 +122,14 @@ def test_table_has_no_profile_or_criteria(tmp_path: Path) -> None:
         "last_seen",
         "total",
         "aspects",
-        "fingerprint",
+        "legacy_fingerprint",
+        "legacy_total",
+        "legacy_aspects",
+        "origin",
+        "offer_json",
         "description",
     }
-    assert _execute(path, "PRAGMA user_version") == [(2,)]
+    assert _execute(path, "PRAGMA user_version") == [(3,)]
 
 
 def test_save_updates_by_key_and_keeps_the_rest(tmp_path: Path) -> None:
@@ -186,14 +194,14 @@ def test_save_offer_mark_changes_only_mark(
         identity=replace(read.identity, title="otro título"),
         status=OfferStatus.REJECTED,
         last_seen=date(2026, 5, 6),
-        score=replace(SCORE, total=55.0, fingerprint="otra huella"),
+        score=replace(SCORE, total=55),
     )
     store.save_tracked_offers((run,))
 
     store.save_offer_mark(read.key, mark)
 
     assert store.load_tracked_offers() == (replace(run, mark=mark), other)
-    assert _execute(path, "PRAGMA user_version") == [(2,)]
+    assert _execute(path, "PRAGMA user_version") == [(3,)]
 
 
 def test_description_is_saved_and_loaded(tmp_path: Path) -> None:
@@ -206,22 +214,219 @@ def test_description_is_saved_and_loaded(tmp_path: Path) -> None:
     assert store.load_tracked_offers()[0].description == "texto de la oferta"
 
 
-def test_version_1_is_migrated_and_keeps_rows(tmp_path: Path) -> None:
-    # Escenario 13 y RF-10
-    path = _saved(tmp_path)
-    before = SqliteOfferStore(path).load_tracked_offers()
-    # Una base de la versión anterior: sin `description` y con `user_version` 1.
-    _execute(path, "ALTER TABLE tracked_offers DROP COLUMN description")
-    _execute(path, "PRAGMA user_version = 1")
+def _legacy_database(tmp_path: Path, version: int, *, duplicate: bool = False) -> Path:
+    path = _database(tmp_path)
+    description = ", description TEXT" if version != 1 else ""
+    _execute(
+        path,
+        f"""
+        CREATE TABLE tracked_offers (
+            id INTEGER PRIMARY KEY, offer_id TEXT NOT NULL, url TEXT NOT NULL,
+            title TEXT NOT NULL, company TEXT NOT NULL, location TEXT, status TEXT NOT NULL,
+            mark TEXT, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,
+            total REAL, aspects TEXT, fingerprint TEXT{description}
+        )
+    """,
+    )
+    row = (
+        "a",
+        "https://example.com/a",
+        "Puesto",
+        "Empresa",
+        None,
+        "seen",
+        "applied",
+        "2026-01-02",
+        "2026-03-04",
+        80.5,
+        "[{}]",
+        "huella",
+    )
+    for _ in range(2 if duplicate else 1):
+        _execute(
+            path,
+            """
+            INSERT INTO tracked_offers (
+                offer_id, url, title, company, location, status, mark, first_seen,
+                last_seen, total, aspects, fingerprint
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+            *row,
+        )
+    if version != 1:
+        _execute(path, "UPDATE tracked_offers SET description = 'texto anterior'")
+    _execute(path, f"PRAGMA user_version = {version}")
+    return path
+
+
+@pytest.mark.parametrize("version", [0, 1, 2])
+def test_migration_keeps_legacy_values_and_verified_backup(
+    tmp_path: Path, version: int
+) -> None:
+    path = _legacy_database(tmp_path, version)
+    original = _execute(path, "SELECT * FROM tracked_offers")
     store = SqliteOfferStore(path)
 
-    loaded = store.load_tracked_offers()
+    (loaded,) = store.load_tracked_offers()
 
-    assert loaded == before
-    assert loaded[0].description is None
+    assert loaded.origin is OfferOrigin.LEGACY
+    assert loaded.mark is OfferMark.APPLIED
+    assert loaded.status is OfferStatus.SEEN
+    assert loaded.first_seen == date(2026, 1, 2)
+    assert loaded.last_seen == date(2026, 3, 4)
+    assert loaded.description == (None if version == 1 else "texto anterior")
+    assert loaded.score is None and loaded.offer is None
+    assert store.load_known_linkedin_ids() == frozenset({"a"})
+    assert _execute(path, "PRAGMA user_version") == [(3,)]
+    assert _execute(
+        path,
+        "SELECT legacy_total, legacy_aspects, legacy_fingerprint FROM tracked_offers",
+    ) == [(80.5, "[{}]", "huella")]
+    (backup,) = tmp_path.glob(f"offers.sqlite3.v{version or 2}-*.bak")
+    assert _execute(backup, "PRAGMA integrity_check") == [("ok",)]
+    assert _execute(backup, "PRAGMA user_version") == [(version,)]
+    assert _execute(backup, "SELECT * FROM tracked_offers") == original
+    assert backup.stat().st_mode & 0o777 == 0o600
+
+    assert store.load_tracked_offers() == (loaded,)
+    assert list(tmp_path.glob("*.bak")) == [backup]
+
+
+def test_migration_does_not_replace_existing_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FixedClock:
+        @staticmethod
+        def now(tz: object) -> datetime:
+            return datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
+
+    monkeypatch.setattr(sqlite_offer_store, "datetime", FixedClock)
+    path = _legacy_database(tmp_path, 2)
+    previous = tmp_path / "offers.sqlite3.v2-20261211T120000.bak"
+    previous.write_bytes(b"copia previa")
+
+    SqliteOfferStore(path).load_tracked_offers()
+
+    assert previous.read_bytes() == b"copia previa"
+    backup = tmp_path / "offers.sqlite3.v2-20261211T120001.bak"
+    assert _execute(backup, "PRAGMA user_version") == [(2,)]
+
+
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_migration_rolls_back_after_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, duplicate: bool
+) -> None:
+    path = _legacy_database(tmp_path, 2, duplicate=duplicate)
+    original = path.read_bytes()
+    if not duplicate:
+
+        def fail_after_rename(connection: sqlite3.Connection, version: int) -> None:
+            connection.execute(
+                "ALTER TABLE tracked_offers RENAME COLUMN total TO legacy_total"
+            )
+            raise sqlite3.OperationalError("fallo inyectado")
+
+        monkeypatch.setattr(sqlite_offer_store, "_migrate", fail_after_rename)
+
+    with pytest.raises(DomainError, match="store.migration_failed") as caught:
+        SqliteOfferStore(path).load_tracked_offers()
+
+    assert path.read_bytes() == original
     assert _execute(path, "PRAGMA user_version") == [(2,)]
-    store.save_tracked_offers((replace(loaded[0], description="nueva"),))
-    assert store.load_tracked_offers()[0].description == "nueva"
+    (backup,) = tmp_path.glob("*.bak")
+    assert caught.value.source == str(backup)
+    assert _execute(backup, "PRAGMA integrity_check") == [("ok",)]
+
+
+def test_failed_backup_is_discarded_without_migrating(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _legacy_database(tmp_path, 2)
+    original = path.read_bytes()
+
+    def corrupt_backup(source: sqlite3.Connection, backup: Path) -> None:
+        backup.write_text("copia inválida", encoding="utf-8")
+        raise sqlite3.DatabaseError("fallo de integridad")
+
+    monkeypatch.setattr(sqlite_offer_store, "_copy_database", corrupt_backup)
+    with pytest.raises(DomainError, match="store.migration_failed") as caught:
+        SqliteOfferStore(path).load_tracked_offers()
+
+    assert caught.value.source == str(path)
+    assert path.read_bytes() == original
+    assert list(tmp_path.glob("*.bak")) == []
+
+
+def test_snapshot_has_only_allowed_fields_and_its_url_is_canonical(
+    tmp_path: Path,
+) -> None:
+    path = _database(tmp_path)
+    offer = make_offer(
+        "123",
+        url="https://www.linkedin.com/jobs/view/123/?token=privado#fragmento",
+        company_size=(51, 200),
+        company_trust_signals=(CompanyTrustSignal.VERIFIED_PAGE,),
+    )
+    store = SqliteOfferStore(path)
+    store.save_tracked_offers(
+        (
+            _tracked(
+                "123", identity=offer.identity, offer=offer, origin=OfferOrigin.LINKEDIN
+            ),
+        )
+    )
+
+    (saved,) = store.load_tracked_offers()
+    assert saved.offer == replace(offer, url="https://www.linkedin.com/jobs/view/123")
+    assert saved.identity.url == saved.offer.url
+    (raw,) = _execute(path, "SELECT offer_json FROM tracked_offers")[0]
+    snapshot = json.loads(raw)
+    assert set(snapshot) == {
+        "offer_id",
+        "url",
+        "title",
+        "company",
+        "location",
+        "description",
+        "modality",
+        "seniority",
+        "salary_min",
+        "salary_max",
+        "contract_type",
+        "sector",
+        "required_languages",
+        "company_trust_signals",
+        "company_size",
+    }
+    snapshot["cookie"] = SECRET
+    _execute(path, "UPDATE tracked_offers SET offer_json = ?", json.dumps(snapshot))
+
+    with pytest.raises(DomainError) as caught:
+        store.load_tracked_offers()
+
+    _assert_malformed(caught, path)
+    assert caught.value.field == "offer_json"
+
+
+def test_known_ids_match_the_domain_for_all_origins_and_statuses(
+    tmp_path: Path,
+) -> None:
+    store = SqliteOfferStore(_database(tmp_path))
+    rows = []
+    for origin in OfferOrigin:
+        for status in OfferStatus:
+            for with_offer in (True, False):
+                offer_id = f"{origin}-{status}-{with_offer}"
+                rows.append(
+                    _tracked(
+                        offer_id,
+                        origin=origin,
+                        status=status,
+                        offer=make_offer(offer_id) if with_offer else None,
+                    )
+                )
+    store.save_tracked_offers(rows)
+    assert store.load_known_linkedin_ids() == known_linkedin_ids(rows)
 
 
 def test_save_offer_mark_without_row_changes_nothing(tmp_path: Path) -> None:
@@ -353,13 +558,14 @@ def _assert_malformed(caught: pytest.ExceptionInfo[DomainError], path: Path) -> 
     [
         pytest.param(None, id="no-es-sqlite"),
         pytest.param(
-            "ALTER TABLE tracked_offers DROP COLUMN fingerprint", id="sin-columna"
+            "ALTER TABLE tracked_offers DROP COLUMN legacy_fingerprint",
+            id="sin-columna",
         ),
         pytest.param(
             "ALTER TABLE tracked_offers ADD COLUMN extra TEXT", id="columna-de-mas"
         ),
         pytest.param("DROP TABLE tracked_offers", id="version-sin-tabla"),
-        pytest.param("PRAGMA user_version = 3", id="version-desconocida"),
+        pytest.param("PRAGMA user_version = 4", id="version-desconocida"),
     ],
 )
 def test_malformed_database(tmp_path: Path, damage: str | None) -> None:
@@ -398,7 +604,8 @@ def test_malformed_database(tmp_path: Path, damage: str | None) -> None:
         ("total", -1, "total"),
         ("total", SECRET, "total"),
         ("total", None, "total"),
-        ("fingerprint", None, "fingerprint"),
+        ("origin", SECRET, "origin"),
+        ("total", 80.5, "total"),
         ("aspects", None, "aspects"),
         ("aspects", SECRET, "aspects"),
         ("aspects", "[]", "aspects"),

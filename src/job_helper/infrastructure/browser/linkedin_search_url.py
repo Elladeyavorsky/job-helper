@@ -11,7 +11,7 @@ _WORK_TYPE = {Modality.ONSITE: "1", Modality.REMOTE: "2", Modality.HYBRID: "3"}
 def search_url(query: SearchQuery) -> str:
     """Búsqueda con el rol, el lugar, la modalidad (`f_WT`) y la antigüedad (`f_TPR`)."""
     params = {
-        "keywords": query.role,
+        "keywords": " OR ".join(query.roles),
         "location": query.location,
         "f_WT": _WORK_TYPE[query.modality],
         "f_TPR": query.posted_within,

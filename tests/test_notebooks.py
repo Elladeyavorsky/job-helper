@@ -1,12 +1,18 @@
-"""Estructura de los notebooks versionados. Se leen como JSON, sin ejecutarlos."""
+"""Estructura de los notebooks y comprobación de sus controles con dobles."""
 
 import ast
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
+import dotenv
+import IPython.display
 import nbformat
 import pytest
+
+from job_helper import composition
+from job_helper.application import SelectedAndScoredOffers
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 NOTEBOOKS = REPOSITORY_ROOT / "notebooks"
@@ -229,7 +235,8 @@ def test_notebook_runs_linkedin_use_case() -> None:
         and [type(op) for op in node.ops] == [ast.Eq]
         and isinstance(node.comparators[0], ast.Constant)
     }
-    assert compared == {"linkedin.session", "browser.in_use"}
+    assert compared == {"run.blocked", "linkedin.risk", "browser.in_use"}
+    assert "data/run-block" in ast.unparse(handler)
 
 
 MARK_HELPERS = {
@@ -257,35 +264,153 @@ def test_notebook_defines_mark_helpers() -> None:
         assert ("job_helper.composition", builder) in imports
         function = functions[name]
         assert [argument.arg for argument in function.args.args] == arguments
-        # Todo va dentro del `try`, y el error se muestra sin traza.
+        # La operación va dentro del `try`, y el error se muestra sin traza.
         [attempt] = function.body
         assert isinstance(attempt, ast.Try)
-        [build] = _calls(list(ast.walk(attempt)), builder)
+        [build] = _calls(nodes, builder)
         assert build.args == []
         assert build.keywords == []
         [handler] = attempt.handlers
         assert ast.unparse(handler.type) == "DomainError"
-        assert [ast.unparse(line) for line in handler.body] == [
-            f"print({handler.name})"
-        ]
+        assert ast.unparse(handler.body[0]) == f"print({handler.name})"
 
 
-def test_notebook_does_not_call_mark_helpers() -> None:
-    # Escenario 13 y RF-10: ejecutar el notebook entero no marca nada.
-    names = {*MARK_HELPERS, *(builder for _, builder in MARK_HELPERS.values())}
-    nodes = _nodes()
-    inside = {
-        id(node)
-        for name, function in _functions(nodes).items()
-        if name in MARK_HELPERS
-        for node in ast.walk(function)
-    }
+def test_notebook_controls_run_only_on_click(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = []
+    displayed = []
+    saved = SimpleNamespace(
+        offer_id="1", title="Oferta guardada", company="Empresa", mark=None
+    )
+    recommended = SimpleNamespace(
+        offer_id="2",
+        title="Oferta recomendada",
+        company="Empresa",
+        url="https://example.com/2",
+        total=90,
+        aspects=(),
+        similar=(),
+    )
+    selection = SelectedAndScoredOffers(
+        best=(recommended,), left_out=(), rejected=(), memory_available=True
+    )
+    application = SimpleNamespace(
+        title=saved.title,
+        company=saved.company,
+        bundle=tmp_path / "Candidatura.zip",
+        keywords=SimpleNamespace(matched=(), review=()),
+    )
 
-    assert [
-        ast.unparse(node)
-        for node in nodes
-        if isinstance(node, ast.Name) and node.id in names and id(node) not in inside
-    ] == []
+    def search():
+        calls.append("linkedin")
+        return SimpleNamespace(
+            selection=selection,
+            searches=1,
+            offers_opened=1,
+            offers_read=1,
+            pending_reviewed=0,
+            stop=None,
+        )
+
+    def prepare_saved(offer_id):
+        calls.append(("saved", offer_id))
+        return application
+
+    def prepare_recommended(subset, *, origin):
+        calls.append((origin, tuple(offer.offer_id for offer in subset.best)))
+        return SimpleNamespace(documents=(application,), failures=())
+
+    def mark(*, offer_id, mark=None):
+        calls.append(("mark", offer_id, mark))
+        saved.mark = mark
+        return SimpleNamespace(
+            title=saved.title, company=saved.company, mark=mark, memory_updated=True
+        )
+
+    monkeypatch.setattr(dotenv, "load_dotenv", lambda _path: None)
+    monkeypatch.setattr(IPython.display, "display", displayed.append)
+    monkeypatch.setattr(
+        composition,
+        "build_check_profile_and_criteria",
+        lambda: SimpleNamespace(
+            execute=lambda: SimpleNamespace(
+                planned_searches=2,
+                max_searches=2,
+                dominated_terms=12,
+                learning_terms=6,
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        composition,
+        "build_read_and_select_linkedin_offers",
+        lambda: SimpleNamespace(execute=search),
+    )
+    monkeypatch.setattr(
+        composition,
+        "build_select_and_score_offers",
+        lambda: SimpleNamespace(execute=lambda: calls.append("local") or selection),
+    )
+    monkeypatch.setattr(
+        composition,
+        "read_notebook_downloads",
+        lambda: SimpleNamespace(
+            output_path=tmp_path, href=lambda path: f"/files/{path.name}"
+        ),
+    )
+    monkeypatch.setattr(
+        composition,
+        "build_prepare_application_documents",
+        lambda **_: SimpleNamespace(
+            saved_linkedin_offers=lambda: (saved,),
+            execute_saved_linkedin_offer=prepare_saved,
+            execute=prepare_recommended,
+        ),
+    )
+    monkeypatch.setattr(
+        composition,
+        "build_mark_offer",
+        lambda: SimpleNamespace(saved_offers=lambda: (saved,), execute=mark),
+    )
+    monkeypatch.setattr(
+        composition, "build_unmark_offer", lambda: SimpleNamespace(execute=mark)
+    )
+
+    namespace = {}
+    for cell_id, cell in _code_cells(NOTEBOOK):
+        exec(compile("".join(cell["source"]), cell_id, "exec"), namespace)  # noqa: S102
+
+    assert calls == []
+    document_picker = namespace["document_picker"]
+    generate = namespace["generate_button"]
+    assert generate.disabled
+    document_picker.value = ("saved", "1")
+    assert not generate.disabled
+    generate.click()
+    assert calls == [("saved", "1")]
+    assert any("download=" in getattr(item, "data", "") for item in displayed)
+
+    namespace["linkedin_button"].click()
+    assert calls[-1] == "linkedin"
+    assert any("Las mejores (1)" in getattr(item, "data", "") for item in displayed)
+    document_picker.value = ("recommended", "2")
+    generate.click()
+    assert calls[-1] == ("linkedin", ("2",))
+    namespace["local_button"].click()
+    assert calls[-1] == "local"
+
+    mark_picker = namespace["mark_picker"]
+    mark_picker.value = "1"
+    apply = namespace["applied_button"]
+    remove = namespace["unmark_button"]
+    assert remove.disabled
+    apply.click()
+    assert calls[-1] == ("mark", "1", "applied")
+    assert "Ya apliqué" in mark_picker.label and apply.disabled and not remove.disabled
+    remove.click()
+    assert calls[-1] == ("mark", "1", None)
+    assert "Sin marca" in mark_picker.label and remove.disabled
 
 
 def test_notebook_shows_offer_id() -> None:
@@ -327,7 +452,7 @@ def test_notebook_warns_without_memory() -> None:
     # RF-12 y RNF-07
     nodes = _nodes()
     functions = _functions(nodes)
-    assert len(_calls(nodes, "show_selection")) == 2
+    assert len(_calls(nodes, "show_selection")) == 1
     assert len(_calls(nodes, "show_mark")) == 2
 
     for name, field in (
@@ -351,3 +476,17 @@ def test_notebook_warns_without_memory() -> None:
         # El aviso no copia el `offer_id` ni la marca.
         assert "offer_id" not in ast.unparse(guard)
         assert ".mark" not in ast.unparse(guard)
+
+
+def test_notebook_shows_deterministic_scores_and_similar_offers() -> None:
+    nodes = _nodes()
+    attributes = {node.attr for node in nodes if isinstance(node, ast.Attribute)}
+    assert {"aspects", "reason", "similar", "pending_reviewed"} <= attributes
+    assert {"dominated_terms", "learning_terms"} <= attributes
+    assert "unscored" not in attributes
+    assert all(
+        node.format_spec is None
+        for node in nodes
+        if isinstance(node, ast.FormattedValue)
+        and ast.unparse(node.value) == "offer.total"
+    )

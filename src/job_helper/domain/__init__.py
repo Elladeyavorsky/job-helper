@@ -1,10 +1,13 @@
 """Dominio: conceptos y reglas de negocio, sin entrada/salida ni frameworks."""
 
+from job_helper.domain.company import CompanySizeRange, CompanyTrustSignal
 from job_helper.domain.criteria import (
+    HARD_MAX_OFFERS_OPENED,
+    HARD_MAX_OFFERS_OPENED_PER_DAY,
+    HARD_MAX_SEARCHES,
     Criteria,
     Exclusions,
     Limits,
-    ModelGuidance,
     Preferences,
     Rubric,
     RubricAspect,
@@ -14,16 +17,21 @@ from job_helper.domain.criteria import (
     SearchQuery,
 )
 from job_helper.domain.errors import DomainError, Kind, domain_error, fail
+from job_helper.domain.fit_score import fit_aspects, score_offer, weighted_total
 from job_helper.domain.linkedin_activity import (
     ActivityEntry,
     ActivityEvent,
-    ReadingBudget,
     StopReason,
     opened_offers_on,
 )
 from job_helper.domain.modality import Modality
 from job_helper.domain.offer import Offer, OfferIdentity, same_identity
-from job_helper.domain.offer_card import DiscardReason, OfferCard, discard_reason
+from job_helper.domain.offer_card import OfferCard, card_rejections
+from job_helper.domain.offer_detail_text import (
+    CompanyDetails,
+    company_details,
+    company_details_in_text,
+)
 from job_helper.domain.offer_memory import (
     SIMILAR_OFFERS_LIMIT,
     MarkedOffer,
@@ -41,7 +49,6 @@ from job_helper.domain.offer_scoring import (
     ScoredOffer,
     best_offers,
     rank_offers,
-    score_offer,
 )
 from job_helper.domain.offer_selection import (
     OfferMark,
@@ -49,31 +56,47 @@ from job_helper.domain.offer_selection import (
     RejectedOffer,
     Rejection,
     RejectionReason,
+    exclusion_rejections,
     select_offers,
 )
 from job_helper.domain.offer_tracking import (
+    PENDING_STATUSES,
+    OfferOrigin,
     OfferReview,
     OfferStatus,
     Sighting,
     StoredScore,
     TrackedOffer,
+    counts_as_known,
     find_by_offer_id,
+    find_linkedin,
+    known_linkedin_ids,
+    mark_of,
+    record,
     record_sighting,
-    reuse_score,
     review_offers,
-    scoring_fingerprint,
 )
 from job_helper.domain.profile import Profile
+from job_helper.domain.profile_terms import ProfileTerms, profile_terms, split_terms
+from job_helper.domain.risk_signal import RiskSignal, detect_risk, is_telemetry_frame
+from job_helper.domain.seniority import Seniority
 from job_helper.domain.similar_offer import SimilarOffer
+from job_helper.domain.volume_budget import ReadingBudget
 
 __all__ = [
     "BEST_OFFERS_LIMIT",
+    "HARD_MAX_OFFERS_OPENED",
+    "HARD_MAX_OFFERS_OPENED_PER_DAY",
+    "HARD_MAX_SEARCHES",
+    "PENDING_STATUSES",
     "SIMILAR_OFFERS_LIMIT",
     "ActivityEntry",
     "ActivityEvent",
     "AspectScore",
+    "CompanyDetails",
+    "CompanySizeRange",
+    "CompanyTrustSignal",
     "Criteria",
-    "DiscardReason",
     "DomainError",
     "Exclusions",
     "Kind",
@@ -83,21 +106,23 @@ __all__ = [
     "MarkedOffer",
     "MemoryChanges",
     "Modality",
-    "ModelGuidance",
     "Offer",
     "OfferCard",
     "OfferIdentity",
     "OfferMark",
+    "OfferOrigin",
     "OfferRanking",
     "OfferReview",
     "OfferSelection",
     "OfferStatus",
     "Preferences",
     "Profile",
+    "ProfileTerms",
     "ReadingBudget",
     "RejectedOffer",
     "Rejection",
     "RejectionReason",
+    "RiskSignal",
     "Rubric",
     "RubricAspect",
     "SalaryPreference",
@@ -105,26 +130,39 @@ __all__ = [
     "ScoringRules",
     "Search",
     "SearchQuery",
+    "Seniority",
     "Sighting",
     "SimilarOffer",
     "StopReason",
     "StoredScore",
     "TrackedOffer",
     "best_offers",
-    "discard_reason",
+    "card_rejections",
+    "company_details",
+    "company_details_in_text",
+    "counts_as_known",
+    "detect_risk",
     "domain_error",
+    "exclusion_rejections",
     "fail",
     "find_by_offer_id",
+    "find_linkedin",
+    "fit_aspects",
+    "is_telemetry_frame",
+    "known_linkedin_ids",
+    "mark_of",
     "marked_offer",
     "memory_changes",
     "opened_offers_on",
+    "profile_terms",
     "rank_offers",
+    "record",
     "record_sighting",
-    "reuse_score",
     "review_offers",
     "same_identity",
     "score_offer",
-    "scoring_fingerprint",
     "select_offers",
     "similar_offers",
+    "split_terms",
+    "weighted_total",
 ]

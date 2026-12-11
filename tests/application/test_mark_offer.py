@@ -23,6 +23,7 @@ from job_helper.domain import (
     Offer,
     OfferIdentity,
     OfferMark,
+    OfferOrigin,
     OfferStatus,
     RubricAspect,
     SimilarOffer,
@@ -44,6 +45,7 @@ def _tracked(
             company=f"Empresa {key}",
             location=None,
         ),
+        "origin": OfferOrigin.LOCAL,
         "status": OfferStatus.SCORED,
         "mark": mark,
         "first_seen": date(2026, 1, 10),
@@ -51,10 +53,9 @@ def _tracked(
         "description": "descripción",
         "score": StoredScore(
             aspects=(
-                AspectScore(aspect=RubricAspect.ROLE_FIT, score=80, reason="motivo"),
+                AspectScore(aspect=RubricAspect.STACK_FIT, score=80, reason="motivo"),
             ),
-            total=80.0,
-            fingerprint="huella",
+            total=80,
         ),
     }
     return TrackedOffer(**data | changes)
@@ -341,6 +342,24 @@ def test_offer_id_compares_as_text_and_takes_first_saved(change) -> None:
     assert summary.offer_id == "Oferta  Única"
     assert [key for key, _ in store.mark_saves] == [1]
     assert store.offers[1] == second
+
+
+def test_listing_saved_offers_uses_the_same_record_as_marking() -> None:
+    store = FakeStore(
+        _tracked(1, "Oferta única", OfferMark.APPLIED),
+        _tracked(2, "oferta unica", OfferMark.NOT_INTERESTED),
+        _tracked(3, "Otra oferta"),
+    )
+    memory = FakeOfferMemory()
+
+    saved = MarkOffer(store=store, memory=memory).saved_offers()
+
+    assert [(item.offer_id, item.mark) for item in saved] == [
+        ("Otra oferta", None),
+        ("Oferta única", "applied"),
+    ]
+    assert store.mark_saves == []
+    assert memory.calls == []
 
 
 @pytest.mark.parametrize("change", [_mark, _unmark], ids=["mark", "unmark"])
