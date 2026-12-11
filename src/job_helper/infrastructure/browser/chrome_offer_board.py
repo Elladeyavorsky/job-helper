@@ -19,9 +19,14 @@ from job_helper.infrastructure.browser.chrome_profile import (
 from job_helper.infrastructure.browser.linkedin_search_url import search_url
 from job_helper.infrastructure.browser.linkedin_selectors import (
     CAPTCHA_SELECTOR,
-    CARD_ID_ATTRIBUTES,
+    CARD_COMPANY_POSITION,
+    CARD_ID_ATTRIBUTE,
+    CARD_ID_PATTERN,
+    CARD_LOCATION_POSITION,
+    CARD_PARAGRAPH_SELECTOR,
     CARD_SELECTOR,
-    COMPANY_SELECTOR,
+    CARD_TITLE_POSITION,
+    CARD_TITLE_SELECTOR,
     DETAIL_COMPANY_SELECTOR,
     DETAIL_CONTRACT_TYPE_SELECTOR,
     DETAIL_DESCRIPTION_SELECTOR,
@@ -30,12 +35,14 @@ from job_helper.infrastructure.browser.linkedin_selectors import (
     DETAIL_TITLE_PATTERN,
     DETAIL_WAIT_MS,
     LINKEDIN_HOST,
-    LOCATION_SELECTOR,
     LOCATION_SEPARATOR,
     MODALITY_WORDS,
     OFFER_PATH_PATTERN,
     OFFER_URL_TEMPLATE,
-    TITLE_SELECTOR,
+    RESULTS_COUNT_PATTERN,
+    RESULTS_HEADER_SELECTOR,
+    RESULTS_READY_SELECTOR,
+    SEARCH_WAIT_MS,
     VERIFICATION_PATH_PARTS,
 )
 
@@ -64,8 +71,12 @@ class ChromeOfferBoard(OfferBoard):
             page = ctx.new_page()
             page.goto(search_url(query))
             _check_page(page)
+            _wait_for_results(page)
             cards = (_read_card(card) for card in page.locator(CARD_SELECTOR).all())
-            return _without_repeated_offers(card for card in cards if card is not None)
+            found = _without_repeated_offers(card for card in cards if card is not None)
+            if not found and not _results_are_empty(page):
+                fail("linkedin", "malformed", source=LINKEDIN_HOST)
+            return found
 
     def _open_offer(self, url: str, offer_id: str) -> Offer:
         with open_chrome_context(self._profile_path, self._playwright_factory) as ctx:
@@ -95,6 +106,20 @@ class ChromeOfferBoard(OfferBoard):
                 modality=_modality(_text(page, DETAIL_MODALITY_SELECTOR)),
                 contract_type=_text(page, DETAIL_CONTRACT_TYPE_SELECTOR) or None,
             )
+
+
+def _wait_for_results(page: Any) -> None:
+    """Espera a que la página pinte los resultados; si no llegan, se lee lo que haya."""
+    try:
+        page.wait_for_selector(RESULTS_READY_SELECTOR, timeout=SEARCH_WAIT_MS)
+    except PlaywrightTimeoutError:
+        pass
+
+
+def _results_are_empty(page: Any) -> bool:
+    """La cabecera de resultados dice que la búsqueda no tiene ninguno: su primer número es 0."""
+    match = RESULTS_COUNT_PATTERN.search(_text(page, RESULTS_HEADER_SELECTOR))
+    return match is not None and int(match.group()) == 0
 
 
 def _wait_for_description(page: Any) -> None:
@@ -146,9 +171,10 @@ def _check_page(page: Any) -> None:
 
 
 def _read_card(card: Any) -> OfferCard | None:
-    offer_id = _first_attribute(card)
-    title = _text(card, TITLE_SELECTOR)
-    company = _text(card, COMPANY_SELECTOR)
+    offer_id = _card_offer_id(card)
+    paragraphs = card.locator(CARD_PARAGRAPH_SELECTOR)
+    title = _paragraph_text(paragraphs, CARD_TITLE_POSITION, CARD_TITLE_SELECTOR)
+    company = _paragraph_text(paragraphs, CARD_COMPANY_POSITION)
     if not offer_id or not title or not company:
         return None
     return OfferCard(
@@ -156,16 +182,25 @@ def _read_card(card: Any) -> OfferCard | None:
         url=OFFER_URL_TEMPLATE.format(offer_id=offer_id),
         title=title,
         company=company,
-        location=_text(card, LOCATION_SELECTOR) or None,
+        location=_paragraph_text(paragraphs, CARD_LOCATION_POSITION) or None,
     )
 
 
-def _first_attribute(card: Any) -> str:
-    for name in CARD_ID_ATTRIBUTES:
-        value = card.get_attribute(name)
-        if value and value.strip():
-            return value.strip()
-    return ""
+def _card_offer_id(card: Any) -> str:
+    match = CARD_ID_PATTERN.fullmatch(
+        (card.get_attribute(CARD_ID_ATTRIBUTE) or "").strip()
+    )
+    return match.group(1) if match else ""
+
+
+def _paragraph_text(paragraphs: Any, position: int, selector: str | None = None) -> str:
+    """Texto del párrafo en `position`, o de su elemento `selector`; "" si no existe."""
+    if paragraphs.count() <= position:
+        return ""
+    paragraph = paragraphs.nth(position)
+    if selector is not None:
+        return _text(paragraph, selector)
+    return " ".join(paragraph.inner_text().split())
 
 
 def _text(card: Any, selector: str) -> str:

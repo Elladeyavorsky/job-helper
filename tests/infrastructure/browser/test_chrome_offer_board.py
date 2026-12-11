@@ -22,19 +22,21 @@ from job_helper.infrastructure.browser import ChromeLinkedInSession, ChromeOffer
 from job_helper.infrastructure.browser.linkedin_search_url import search_url
 from job_helper.infrastructure.browser.linkedin_selectors import (
     CAPTCHA_SELECTOR,
-    CARD_ID_ATTRIBUTES,
+    CARD_ID_ATTRIBUTE,
+    CARD_PARAGRAPH_SELECTOR,
     CARD_SELECTOR,
-    COMPANY_SELECTOR,
+    CARD_TITLE_SELECTOR,
     DETAIL_COMPANY_SELECTOR,
     DETAIL_CONTRACT_TYPE_SELECTOR,
     DETAIL_DESCRIPTION_SELECTOR,
     DETAIL_LOCATION_SELECTOR,
     DETAIL_MODALITY_SELECTOR,
     DETAIL_WAIT_MS,
-    LOCATION_SELECTOR,
     MODALITY_LABEL_PATTERN,
     MODALITY_WORDS,
-    TITLE_SELECTOR,
+    RESULTS_HEADER_SELECTOR,
+    RESULTS_READY_SELECTOR,
+    SEARCH_WAIT_MS,
 )
 
 QUERY = SearchQuery(
@@ -96,21 +98,42 @@ class FakeLocator:
     def first(self) -> Any:
         return self._items[0]
 
+    def nth(self, index: int) -> Any:
+        return self._items[index]
+
+
+class FakeParagraph:
+    """Párrafo de la tarjeta: su texto visible y sus `span` indexados por selector."""
+
+    def __init__(self, text: str, spans: dict[str, str] | None = None) -> None:
+        self._text = text
+        self._spans = spans or {}
+
+    def inner_text(self) -> str:
+        return self._text
+
+    def locator(self, selector: str) -> FakeLocator:
+        if selector not in self._spans:
+            return FakeLocator([])
+        return FakeLocator([FakeText(self._spans[selector])])
+
 
 class FakeCard:
-    """Tarjeta simulada: atributos y textos indexados por selector."""
+    """Tarjeta simulada: su `componentkey` y sus párrafos, en orden de página."""
 
-    def __init__(self, attributes: dict[str, str], texts: dict[str, str]) -> None:
+    def __init__(
+        self, attributes: dict[str, str], paragraphs: list[FakeParagraph]
+    ) -> None:
         self._attributes = attributes
-        self._texts = texts
+        self._paragraphs = paragraphs
 
     def get_attribute(self, name: str) -> str | None:
         return self._attributes.get(name)
 
     def locator(self, selector: str) -> FakeLocator:
-        if selector not in self._texts:
+        if selector != CARD_PARAGRAPH_SELECTOR:
             return FakeLocator([])
-        return FakeLocator([FakeText(self._texts[selector])])
+        return FakeLocator(self._paragraphs)
 
 
 class FakePage:
@@ -125,8 +148,10 @@ class FakePage:
         goto_error: Exception | None = None,
         texts: dict[str, str] | None = None,
         render_timeout: bool = False,
+        header: str | None = None,
     ) -> None:
         self._render_timeout = render_timeout
+        self._header = header
         self._cards = cards or []
         self._captcha = captcha
         self._redirect_to = redirect_to
@@ -156,6 +181,8 @@ class FakePage:
             return FakeLocator([object()] if self._captcha else [])
         if selector == CARD_SELECTOR:
             return FakeLocator(self._cards)
+        if selector == RESULTS_HEADER_SELECTOR:
+            return FakeLocator([] if self._header is None else [FakeText(self._header)])
         if selector in self._texts:
             return FakeLocator([FakeText(self._texts[selector])])
         if selector in DETAIL_SELECTORS:
@@ -228,17 +255,25 @@ def _card(
     company: str | None = "Acme",
     location: str | None = "Madrid, España",
 ) -> FakeCard:
-    attributes = {} if job_id is None else {CARD_ID_ATTRIBUTES[0]: job_id}
-    texts = {
-        selector: value
-        for selector, value in (
-            (TITLE_SELECTOR, title),
-            (COMPANY_SELECTOR, company),
-            (LOCATION_SELECTOR, location),
+    # Tarjeta nueva: el título va en el primer párrafo, en su `span` visible, y el
+    # sufijo « (Verified job)» queda en el texto del párrafo, fuera de ese `span`.
+    # La empresa y el lugar van en el segundo y tercer párrafo.
+    attributes = (
+        {}
+        if job_id is None
+        else {CARD_ID_ATTRIBUTE: f"job-card-component-ref-{job_id}"}
+    )
+    paragraphs = [
+        FakeParagraph(
+            "" if title is None else f"{title} (Verified job)",
+            {} if title is None else {CARD_TITLE_SELECTOR: title},
         )
-        if value is not None
-    }
-    return FakeCard(attributes, texts)
+    ]
+    if company is not None:
+        paragraphs.append(FakeParagraph(company))
+        if location is not None:
+            paragraphs.append(FakeParagraph(location))
+    return FakeCard(attributes, paragraphs)
 
 
 def _board(
@@ -326,6 +361,41 @@ def test_search_skips_card_with_blank_field(
     assert [card.offer_id for card in cards] == ["4002"]
 
 
+def test_search_title_drops_verified_suffix(tmp_path: Path) -> None:
+    # Escenario 1 y RF-03: el título sale del `span` visible, sin « (Verified job)».
+    board, _, _ = _board(tmp_path, FakePage(cards=[_card(title="Ingeniero de datos")]))
+
+    (card,) = board.search(QUERY)
+
+    assert card.title == "Ingeniero de datos"
+
+
+def test_search_skips_card_with_non_numeric_component_key(tmp_path: Path) -> None:
+    # Escenario 2 y RF-02: el componentkey debe acabar en un número.
+    page = FakePage(cards=[_card(job_id="4001a"), _card(job_id="4002")])
+    board, _, _ = _board(tmp_path, page)
+
+    cards = board.search(QUERY)
+
+    assert [card.offer_id for card in cards] == ["4002"]
+
+
+def test_search_card_without_location_has_none(tmp_path: Path) -> None:
+    # Escenario 3 y RF-03: una tarjeta sin tercer párrafo sale con el lugar None.
+    page = FakePage(cards=[_card(job_id="4001", location=None)])
+    board, _, _ = _board(tmp_path, page)
+
+    assert board.search(QUERY) == (
+        OfferCard(
+            offer_id="4001",
+            url="https://www.linkedin.com/jobs/view/4001/",
+            title="Ingeniero de datos",
+            company="Acme",
+            location=None,
+        ),
+    )
+
+
 def test_search_collapses_inner_spaces_in_card_text(tmp_path: Path) -> None:
     page = FakePage(
         cards=[_card(title="  Ingeniero \n de   datos ", location=" Madrid,\n España ")]
@@ -338,14 +408,16 @@ def test_search_collapses_inner_spaces_in_card_text(tmp_path: Path) -> None:
     assert card.location == "Madrid, España"
 
 
-def test_search_without_cards_returns_empty(tmp_path: Path) -> None:
-    board, _, _ = _board(tmp_path, FakePage(cards=[]))
+def test_search_without_results_returns_empty(tmp_path: Path) -> None:
+    # Escenario 6 y RF-07: la cabecera dice 0 resultados y no hay tarjetas.
+    page = FakePage(cards=[], header="0 resultados")
+    board, _, _ = _board(tmp_path, page)
 
     assert board.search(QUERY) == ()
 
 
 def test_search_drops_repeated_offer_ids_keeping_page_order(tmp_path: Path) -> None:
-    # Escenario 1 y CB-01: el `div` interior repite el id de su `li` con otro texto.
+    # Escenario 1 y CB-03: la tarjeta repetida con el mismo id no entra dos veces.
     page = FakePage(
         cards=[
             _card(job_id="4001", title="Ingeniero de datos", location="Madrid"),
@@ -402,14 +474,87 @@ def test_search_navigates_once_and_does_not_scroll_or_paginate(
 
     board.search(QUERY)
 
-    # La página simulada solo define `goto` y `locator`: cualquier scroll o
-    # clic en paginación fallaría con AttributeError.
+    # Escenario 4: navega una vez, hace las comprobaciones, espera a las tarjetas o
+    # la cabecera con el tiempo máximo y después lee. La página simulada no define
+    # scroll ni clic en paginación: cualquiera fallaría con AttributeError.
     assert _gotos(page) == [SEARCH]
     assert page.calls == [
         ("goto", SEARCH),
         ("locator", CAPTCHA_SELECTOR),
+        ("wait", f"{RESULTS_READY_SELECTOR}:{SEARCH_WAIT_MS}"),
         ("locator", CARD_SELECTOR),
     ]
+
+
+def test_search_continues_when_results_wait_times_out(tmp_path: Path) -> None:
+    # Escenario 5 y RF-05: la espera agotada no lanza error. Sin tarjetas, RF-07
+    # decide con la cabecera: 0 resultados devuelve la tupla vacía.
+    page = FakePage(render_timeout=True, header="0 resultados")
+    board, context, _ = _board(tmp_path, page)
+
+    assert board.search(QUERY) == ()
+
+    assert ("wait", f"{RESULTS_READY_SELECTOR}:{SEARCH_WAIT_MS}") in page.calls
+    assert context.closed
+
+
+@pytest.mark.parametrize(
+    ("header", "cards"),
+    [
+        # Escenario 7: la cabecera dice que hay resultados y ninguna tarjeta es completa.
+        ("25 resultados", [_card(company=None)]),
+        ("25 resultados", []),
+        # CB-05: «99+» cuenta como 99, así que tampoco es una búsqueda vacía.
+        ("99+ resultados", []),
+        # Escenario 7: la cabecera no tiene número, o la página no tiene cabecera.
+        ("Resultados de búsqueda", []),
+        (None, []),
+    ],
+)
+def test_search_fails_when_results_have_no_readable_cards(
+    tmp_path: Path, header: str | None, cards: list[FakeCard]
+) -> None:
+    page = FakePage(cards=cards, header=header)
+    board, context, _ = _board(tmp_path, page)
+
+    with pytest.raises(DomainError) as raised:
+        board.search(QUERY)
+
+    error = raised.value
+    assert error.code == "linkedin.malformed"
+    assert error.kind is Kind.VALIDATION
+    assert error.source == "linkedin.com"
+    assert error.field is None
+    # RNF-04: el mensaje no copia la cabecera ni la URL.
+    assert SEARCH not in str(error)
+    if header is not None:
+        assert header not in str(error)
+    assert context.closed
+
+
+def test_search_fails_when_wait_times_out_without_results_header(
+    tmp_path: Path,
+) -> None:
+    # Escenario 5 y 7: la espera agota su tiempo y la página no tiene tarjetas ni
+    # cabecera; la espera no lanza error, y RF-07 falla.
+    page = FakePage(render_timeout=True)
+    board, context, _ = _board(tmp_path, page)
+
+    with pytest.raises(DomainError) as raised:
+        board.search(QUERY)
+
+    assert raised.value.code == "linkedin.malformed"
+    assert context.closed
+
+
+def test_search_reads_cards_after_wait_times_out(tmp_path: Path) -> None:
+    # Escenario 5: la espera agota su tiempo, pero las tarjetas ya están en la página.
+    page = FakePage(cards=[_card(job_id="4001")], render_timeout=True)
+    board, _, _ = _board(tmp_path, page)
+
+    cards = board.search(QUERY)
+
+    assert [card.offer_id for card in cards] == ["4001"]
 
 
 @pytest.mark.parametrize("redirect", LOGIN_REDIRECTS)

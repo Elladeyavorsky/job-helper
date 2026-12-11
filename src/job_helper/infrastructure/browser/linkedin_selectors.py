@@ -18,18 +18,33 @@ CAPTCHA_SELECTOR = (
     "iframe[src*='captcha'], iframe[title*='captcha' i], #captcha-internal"
 )
 
+# LinkedIn redirige `SEARCH_BASE_URL` a su buscador `/jobs/search-results`, cuyas
+# clases son códigos generados que cambian; la tarjeta y la cabecera se reconocen
+# por su rol, sus atributos y la posición de sus párrafos.
 SEARCH_BASE_URL = "https://www.linkedin.com/jobs/search/"
 OFFER_URL_TEMPLATE = "https://www.linkedin.com/jobs/view/{offer_id}/"
 
-CARD_SELECTOR = "li[data-occludable-job-id], div.job-card-container[data-job-id]"
-CARD_ID_ATTRIBUTES = ("data-occludable-job-id", "data-job-id")
-TITLE_SELECTOR = "a.job-card-list__title, a.job-card-container__link"
-COMPANY_SELECTOR = (
-    ".artdeco-entity-lockup__subtitle, .job-card-container__primary-description"
-)
-LOCATION_SELECTOR = (
-    ".artdeco-entity-lockup__caption, .job-card-container__metadata-wrapper"
-)
+# Tarjeta de una oferta en los resultados.
+CARD_SELECTOR = "div[role='button'][componentkey^='job-card-component-ref-']"
+# Atributo de la tarjeta con el identificador de la oferta: su número final.
+CARD_ID_ATTRIBUTE = "componentkey"
+CARD_ID_PATTERN = re.compile(r"job-card-component-ref-(\d+)")
+# Párrafos de la tarjeta: el título, la empresa y el lugar, en este orden.
+CARD_PARAGRAPH_SELECTOR = "p"
+CARD_TITLE_POSITION = 0
+CARD_COMPANY_POSITION = 1
+CARD_LOCATION_POSITION = 2
+# Título dentro de su párrafo: el `span` visible, sin el sufijo « (Verified job)» ni
+# el prefijo de la tarjeta seleccionada, que van en otro `span` para lectores de pantalla.
+CARD_TITLE_SELECTOR = ":scope > span[aria-hidden='true']"
+# Cabecera de los resultados, con el número de ofertas («99+ results»).
+RESULTS_HEADER_SELECTOR = "[componentkey='searchResultsHeaderComponent'] p"
+# Primer número de la cabecera; si es 0, la búsqueda no tiene resultados («99+» cuenta como 99).
+RESULTS_COUNT_PATTERN = re.compile(r"\d+")
+# Lo que indica que la página ya pintó los resultados: una tarjeta o la cabecera.
+RESULTS_READY_SELECTOR = f"{CARD_SELECTOR}, {RESULTS_HEADER_SELECTOR}"
+# Milisegundos que se espera a que la página pinte los resultados.
+SEARCH_WAIT_MS = 15_000
 
 # Ruta de una oferta: el número final, con o sin texto antes (`titulo-4001`).
 OFFER_PATH_PATTERN = re.compile(r"/jobs/view/(?:[^/]*-)?(\d+)/?$")

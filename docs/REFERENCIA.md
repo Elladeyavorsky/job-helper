@@ -338,8 +338,20 @@ El caso de uso `ReadLinkedInOffers` lee las ofertas a través del puerto `OfferB
 
 | Operación | Qué hace |
 | --- | --- |
-| `search` | Comprueba la sesión, la verificación y el captcha. Busca con los filtros de la búsqueda planificada, con una sola navegación, y devuelve las tarjetas de la primera página (identificador, título, empresa y lugar), una sola por `offer_id`: la primera en el orden de la página. |
+| `search` | Busca con los filtros de la búsqueda planificada, con una sola navegación, comprueba la sesión, la verificación y el captcha, espera a que la página pinte los resultados y devuelve las tarjetas completas de la primera página, una sola por `offer_id`: la primera en el orden de la página. |
 | `open_offer` | Abre la oferta con una sola navegación y las mismas comprobaciones, espera a que la página pinte la descripción y lee su detalle. |
+
+Qué lee `search` de la página:
+
+- LinkedIn redirige la dirección de búsqueda a su buscador `/jobs/search-results`, y `search` lee esa página. Sus clases son códigos generados que cambian, así que la tarjeta y la cabecera se reconocen por su rol, sus atributos y la posición de sus párrafos.
+- La espera acaba cuando aparece una tarjeta o la cabecera de resultados, con un tiempo máximo fijo (`SEARCH_WAIT_MS`). Si no aparecen, la espera no falla y `search` decide con lo que haya en la página.
+- Cada tarjeta es un `div` con rol de botón cuyo `componentkey` empieza por `job-card-component-ref-`. El identificador de la oferta sale del `componentkey` solo si el valor entero es `job-card-component-ref-` seguido de dígitos, y es esos dígitos; con cualquier otro valor la tarjeta no tiene identificador. La URL de la oferta se forma con él.
+- Los párrafos de la tarjeta dan, en este orden, el título, la empresa y el lugar. El título sale del texto visible de su párrafo, sin la marca de oferta verificada. El lugar es `None` si la tarjeta no lo trae.
+- Una tarjeta sin identificador, título o empresa no está completa y no se devuelve. Solo se reconoce este formato de tarjeta: una página con el formato anterior no da tarjetas completas.
+
+Si no hay ninguna tarjeta completa, `search` mira la cabecera de resultados (`componentkey` `searchResultsHeaderComponent`). Si su primer número es 0, la búsqueda no tiene resultados y devuelve una tupla vacía. Esta regla es defensiva: no se ha visto en una página real, donde una palabra clave inventada sigue mostrando «99+ results» y tarjetas. Cualquier otra página sin tarjetas completas (cabecera con un número mayor, cabecera sin número o página sin cabecera) falla con `linkedin.malformed`.
+
+**Nota.** LinkedIn puede reescribir la búsqueda, por ejemplo con otro lugar o con un filtro de salario (`f_SAL`) que no sale de `criteria.yaml`, y puede rellenar los resultados con ofertas que no casan con la palabra clave. `search` no compara la dirección final ni los filtros de la página con la búsqueda planificada: lee los resultados tal como los sirve LinkedIn, y son la selección y la puntuación las que filtran.
 
 Qué lee `open_offer` de la página:
 
@@ -389,6 +401,7 @@ Cuándo para un tope:
 
 - **Captcha o verificación.** El puerto lanza `DomainError` con `linkedin.captcha` o `linkedin.verification`. La lectura se detiene al instante, sin ningún intento más, y devuelve lo leído con el motivo `captcha` o `verification`; el error no sale del caso de uso. Si el aviso llega al abrir una oferta, esa oferta no está en lo leído, pero su intento cuenta.
 - **Oferta inválida.** Si `open_offer` falla con `offer.invalid`, la lectura salta esa oferta: anota `offer_skipped` con su URL, sigue con la tarjeta siguiente y conserva lo ya leído. La oferta saltada no entra en `offers`, no cambia `stop` y su intento cuenta en `offers_opened` y en los topes. Solo se salta el `offer.invalid` de `open_offer`.
+- **Página de resultados no reconocida.** Si `search` falla con `linkedin.malformed`, la lectura anota la parada con el motivo `error` y el error sube sin cambios, como en «Otro error».
 - **Interrupción.** Una interrupción manual (`KeyboardInterrupt`) anota la parada con el motivo `interrupted` y sigue subiendo.
 - **Otro error.** El `offer.invalid` de una búsqueda y cualquier otro error, también un `DomainError` del puerto con otro código, anota la parada con el motivo `error` y sube sin cambios.
 
@@ -514,4 +527,5 @@ Los mensajes de los errores `activity.*` y `linkedin.*` no copian ninguna línea
 | `linkedin.captcha` | `UNAVAILABLE` | El puerto encuentra un captcha. La lectura lo convierte en la parada `captcha` y no lo deja salir. | `ChromeOfferBoard` lo lanza con `source` `linkedin.com` y `field` vacío (`None`). |
 | `linkedin.verification` | `UNAVAILABLE` | El puerto encuentra una verificación. La lectura lo convierte en la parada `verification` y no lo deja salir. | `ChromeOfferBoard` lo lanza con `source` `linkedin.com` y `field` vacío (`None`). |
 | `linkedin.session` | `UNAVAILABLE` | `LinkedInSession.check` o `ChromeOfferBoard.search` encuentran que LinkedIn no tiene la sesión iniciada. La lectura lo anota como `error` y lo deja subir. La celda de LinkedIn carga `profile.md` y después comprueba la sesión, antes de leer: un error `profile.*` sube antes de esa comprobación, y si falta la sesión, el error sube sin buscar y el registro no cambia. | `source`: `linkedin.com`. `field`: `None`. |
+| `linkedin.malformed` | `VALIDATION` | `ChromeOfferBoard.search` no obtiene ninguna tarjeta completa y la cabecera de resultados no dice que la búsqueda tenga 0 resultados: la página no tiene el formato que el lector reconoce. La lectura lo anota como `error` y lo deja subir. | `source`: `linkedin.com`. `field`: `None`. |
 | `browser.in_use` | `CONFLICT` | Chrome no arranca y el perfil de Chrome tiene el fichero de bloqueo de otra instancia: otra ventana usa el perfil. Lo lanza `open_chrome_context`, desde el login, la comprobación de la sesión y la lectura. Sin ese bloqueo, el fallo de Playwright sube sin traducir. | `source`: la ruta del perfil de Chrome. `field`: `None`. |

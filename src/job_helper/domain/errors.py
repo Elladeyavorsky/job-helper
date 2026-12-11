@@ -62,7 +62,7 @@ _CATALOG = {
     "store": ("malformed",),
     "mark": ("unknown", "invalid"),
     "activity": ("malformed", "invalid"),
-    "linkedin": ("captcha", "verification", "session"),
+    "linkedin": ("captcha", "verification", "session", "malformed"),
     "browser": ("in_use",),
     "memory": ("unreachable",),
 }
