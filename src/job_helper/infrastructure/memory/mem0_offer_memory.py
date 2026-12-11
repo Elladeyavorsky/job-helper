@@ -1,5 +1,6 @@
 """Memoria de ofertas marcadas con Mem0, Qdrant y los embeddings de Ollama."""
 
+import logging
 import os
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -35,6 +36,25 @@ _QDRANT_TIMEOUT = 10
 _EMBEDDER_CLASS = (
     "job_helper.infrastructure.memory.ollama_embedding.LocalOllamaEmbedding"
 )
+
+# Mem0 puede seguir usando los embeddings de Ollama sin estos extras de BM25.
+_OPTIONAL_NOTICES = {
+    "mem0.utils.spacy_models": (
+        "Failed to load spaCy lemma model: spaCy is not installed. "
+        "Install it with: pip install mem0ai[nlp]"
+    ),
+    "mem0.vector_stores.qdrant": (
+        "fastembed not installed - BM25 keyword search disabled. "
+        'Install it with: pip install "mem0ai[extras]"'
+    ),
+}
+
+
+def _show_mem0_log(record: logging.LogRecord) -> bool:
+    return (
+        record.levelno != logging.WARNING
+        or record.getMessage() != _OPTIONAL_NOTICES.get(record.name)
+    )
 
 
 class _Memory(Protocol):
@@ -148,6 +168,9 @@ class Mem0OfferMemory:
         os.environ["MEM0_TELEMETRY"] = "False"
         os.environ["MEM0_DIR"] = str(mem0_dir)
         mem0_dir.mkdir(parents=True, exist_ok=True)
+
+        for logger_name in _OPTIONAL_NOTICES:
+            logging.getLogger(logger_name).addFilter(_show_mem0_log)
 
         from mem0 import Memory
         from mem0.utils.factory import EmbedderFactory

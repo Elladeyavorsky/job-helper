@@ -7,6 +7,7 @@ son de bucle local y responden lo que cada test necesita.
 
 import http.server
 import json
+import logging
 import os
 import socket
 import subprocess
@@ -391,6 +392,48 @@ def test_config_is_local_and_keeps_files_in_data(
     assert config["llm"]["config"]["ollama_base_url"] == OLLAMA_URL
     assert config["history_db_path"] == ":memory:"
     assert isinstance(config["vector_store"]["config"]["client"], QdrantClient)
+
+
+def test_missing_optional_bm25_libraries_do_not_warn_when_marking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import mem0
+
+    spacy = logging.getLogger("mem0.utils.spacy_models")
+    qdrant = logging.getLogger("mem0.vector_stores.qdrant")
+
+    class MemoryWithNotices(FakeMemory):
+        def add(self, messages: str, **kwargs: Any) -> dict[str, Any]:
+            spacy.warning(
+                "Failed to load spaCy lemma model: spaCy is not installed. "
+                "Install it with: pip install mem0ai[nlp]"
+            )
+            qdrant.warning(
+                "fastembed not installed - BM25 keyword search disabled. "
+                'Install it with: pip install "mem0ai[extras]"'
+            )
+            qdrant.warning("Aviso de prueba sobre la conexión a Qdrant")
+            return super().add(messages, **kwargs)
+
+    fake = MemoryWithNotices()
+    monkeypatch.setattr(mem0.Memory, "from_config", staticmethod(lambda _config: fake))
+    memory = Mem0OfferMemory(
+        qdrant_url=QDRANT_URL, ollama_base_url=OLLAMA_URL, data_dir=tmp_path
+    )
+    with caplog.at_level(logging.WARNING):
+        memory.remember(
+            MarkedOffer(
+                offer_id=OFFER.offer_id,
+                title=OFFER.title,
+                company=OFFER.company,
+                location=OFFER.location,
+                description=OFFER.description,
+                mark=OfferMark.NOT_INTERESTED,
+            )
+        )
+
+    assert memory.remembered_marks() == {OFFER.offer_id: OfferMark.NOT_INTERESTED}
+    assert caplog.messages == ["Aviso de prueba sobre la conexión a Qdrant"]
 
 
 def test_mem0_telemetry_is_off_in_a_fresh_process(tmp_path: Path) -> None:
