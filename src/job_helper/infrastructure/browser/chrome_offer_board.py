@@ -163,6 +163,9 @@ class _ChromeOfferReader:
         self._page.locator(LOCATION_TRIGGER).first.click(timeout=SEARCH_WAIT_MS)
         observe_linkedin_risk(self._page)
         editor = self._page.locator(LOCATION_INPUT).first
+        # LinkedIn puede abrir el desplegable con la ubicación anterior en el editor.
+        editor.fill("", timeout=SEARCH_WAIT_MS)
+        observe_linkedin_risk(self._page)
         editor.fill(location, timeout=SEARCH_WAIT_MS)
         expected = normalize(location)
         suggestions = self._page.locator(LOCATION_OPTION).or_(

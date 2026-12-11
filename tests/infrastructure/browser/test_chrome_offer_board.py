@@ -332,6 +332,7 @@ def test_interface_order_and_collects_each_scrolled_snapshot(tmp_path: Path) -> 
         "query press Enter",
         f"wait for {RESULTS_URL_GLOB}",
         "location click",
+        "typeahead fill ",
         "typeahead fill Málaga",
         "right place click",
         "filters click",
@@ -467,6 +468,31 @@ def test_captcha_selector_in_detail_stops_before_reading(tmp_path: Path) -> None
 
     assert raised.value.field == "captcha"
     assert page.events == [f"goto {DETAIL_URL}"]
+
+
+def test_location_clears_the_previous_value_before_searching(tmp_path: Path) -> None:
+    page = Page()
+    editor_value = "Spain"
+    values = []
+
+    def edit(action: str) -> None:
+        nonlocal editor_value
+        typed = action.removeprefix("fill ")
+        editor_value = editor_value + typed if typed else ""
+        values.append(editor_value)
+        page.children[LOCATION_OPTION] = (
+            Locator(page.control("eu", "European Union"))
+            if editor_value == "Europe"
+            else Locator()
+        )
+
+    page.children[LOCATION_INPUT] = Locator(Node(on_action=edit))
+
+    with board_for(page, tmp_path).open_reading() as reader:
+        assert reader.search(replace(QUERY, location="Europe"))
+
+    assert values == ["", "Europe"]
+    assert "eu click" in page.events
 
 
 def test_location_finds_visible_suggestions_without_geo_id(tmp_path: Path) -> None:
