@@ -122,3 +122,15 @@ def test_offer_is_immutable() -> None:
 
     with pytest.raises(FrozenInstanceError):
         offer.title = "Otro"
+
+
+def test_company_data_is_optional() -> None:
+    offer = Offer(**REQUIRED)
+
+    assert offer.company_trust_signals == ()
+    assert offer.company_size is None
+
+
+@pytest.mark.parametrize("size", [(-1, 5), (10, 5)])
+def test_company_size_must_be_an_ordered_range(size: tuple[int, int]) -> None:
+    _assert_rejected({"company_size": size}, "offer.invalid", "company_size")

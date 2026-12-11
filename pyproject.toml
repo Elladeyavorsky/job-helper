@@ -25,6 +25,8 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# `tests/support.py` tiene los constructores de datos que comparten los tests.
+pythonpath = ["tests"]
 
 [tool.ruff]
 target-version = "py313"

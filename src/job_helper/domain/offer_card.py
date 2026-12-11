@@ -1,13 +1,11 @@
-"""Tarjeta de resultados de una búsqueda y regla para descartarla antes de abrirla."""
+"""Tarjeta de resultados de una búsqueda y reglas para descartarla antes de abrirla."""
 
-from collections.abc import Sequence
 from dataclasses import dataclass
-from enum import StrEnum
 
 from job_helper.domain.criteria import Exclusions
 from job_helper.domain.errors import fail
-from job_helper.domain.offer import OfferIdentity, same_identity
-from job_helper.domain.offer_tracking import TrackedOffer
+from job_helper.domain.offer import OfferIdentity
+from job_helper.domain.offer_selection import Rejection, RejectionReason
 from job_helper.domain.text_match import contains_term
 
 
@@ -38,22 +36,22 @@ class OfferCard:
                 fail("offer", "invalid", field=name)
 
 
-class DiscardReason(StrEnum):
-    """Por qué una tarjeta no se abre. Los valores son claves estables."""
-
-    TITLE_WORD = "title_word"
-    ALREADY_SAVED = "already_saved"
-
-
-def discard_reason(
-    card: OfferCard, exclusions: Exclusions, tracked: Sequence[TrackedOffer]
-) -> DiscardReason | None:
-    """El motivo para no abrir la tarjeta, o `None` si hay que abrirla.
-
-    Primero la palabra excluida del título y después la oferta ya guardada.
-    """
-    if any(contains_term(card.title, word) for word in exclusions.title_words):
-        return DiscardReason.TITLE_WORD
-    if any(same_identity(card.identity, item.identity) for item in tracked):
-        return DiscardReason.ALREADY_SAVED
-    return None
+def card_rejections(card: OfferCard, exclusions: Exclusions) -> tuple[Rejection, ...]:
+    """Lo que descarta la tarjeta sin abrirla: título, empresa y tecnología del título."""
+    return (
+        *(
+            Rejection(reason=RejectionReason.TITLE_WORD, detail=word)
+            for word in exclusions.title_words
+            if contains_term(card.title, word)
+        ),
+        *(
+            Rejection(reason=RejectionReason.COMPANY, detail=company)
+            for company in exclusions.companies
+            if contains_term(card.company, company)
+        ),
+        *(
+            Rejection(reason=RejectionReason.TECHNOLOGY, detail=technology)
+            for technology in exclusions.technologies
+            if contains_term(card.title, technology)
+        ),
+    )

@@ -1,66 +1,124 @@
-"""Seguimiento de ofertas: estado, marca y nota que se conservan entre ejecuciones."""
+"""Seguimiento de ofertas: estado, origen, marca y nota que se conservan entre ejecuciones."""
 
-import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from enum import StrEnum
 
-from job_helper.domain.criteria import Criteria, Rubric
+from job_helper.domain.criteria import Criteria
 from job_helper.domain.offer import Offer, OfferIdentity, same_identity
-from job_helper.domain.offer_scoring import AspectScore, ScoredOffer, score_offer
+from job_helper.domain.offer_scoring import AspectScore
 from job_helper.domain.offer_selection import (
     OfferMark,
     RejectedOffer,
     offer_rejections,
 )
-from job_helper.domain.profile import Profile
-from job_helper.domain.similar_offer import SimilarOffer
 from job_helper.domain.text_match import same_text
 
 
 class OfferStatus(StrEnum):
-    """Estado de una oferta en su última ejecución; sus valores se guardan."""
+    """Estado de una oferta; sus valores se guardan."""
 
-    SEEN = "seen"
-    REJECTED = "rejected"
+    # Tarjeta vista y no abierta: se puede abrir otro día.
+    DISCOVERED = "discovered"
+    # Abierta y no puntuada por una parada que no es de riesgo.
+    OPENED = "opened"
+    # Abierta y no puntuada porque la ejecución paró por riesgo.
+    PENDING_AFTER_RISK = "pending_after_risk"
     SCORED = "scored"
+    # Descartada por los criterios; se puede reevaluar si cambian.
+    EXCLUDED = "excluded"
+    # Estados de versiones anteriores, que se conservan tal cual.
+    REJECTED = "rejected"
+    SEEN = "seen"
+
+
+class OfferOrigin(StrEnum):
+    """De dónde salió la oferta; sus valores se guardan."""
+
+    LINKEDIN = "linkedin"
+    LOCAL = "local"
+    # Filas guardadas antes de conocer el origen.
+    LEGACY = "legacy"
+
+
+# Estados de LinkedIn con detalle guardado que se evalúan sin reabrir la oferta.
+PENDING_STATUSES = (OfferStatus.OPENED, OfferStatus.PENDING_AFTER_RISK)
 
 
 @dataclass(frozen=True, kw_only=True)
 class StoredScore:
-    """Nota guardada, con la huella de lo que se usó para puntuar."""
+    """Nota guardada."""
 
     aspects: tuple[AspectScore, ...]
-    total: float
-    fingerprint: str
+    total: int
 
 
 @dataclass(frozen=True, kw_only=True)
 class TrackedOffer:
     """Oferta guardada; `key` es `None` mientras no se ha guardado.
 
-    `description` es `None` si se guardó antes de conservar la descripción y no
-    se ha vuelto a ver.
+    `offer` es el detalle completo que se guarda de las ofertas de LinkedIn
+    abiertas, para evaluarlas sin volver a abrirlas.
     """
 
     key: int | None
     identity: OfferIdentity
+    origin: OfferOrigin
     status: OfferStatus
     mark: OfferMark | None
     first_seen: date
     last_seen: date
     score: StoredScore | None
     description: str | None = None
+    offer: Offer | None = None
 
     def with_mark(self, mark: OfferMark | None) -> "TrackedOffer":
         """Copia con esa marca, o sin marca."""
         return replace(self, mark=mark)
 
 
+def counts_as_known(tracked: TrackedOffer) -> bool:
+    """Si la oferta ya no se vuelve a abrir desde LinkedIn.
+
+    Cuentan las de LinkedIn ya abiertas y todas las anteriores sin origen. Una
+    tarjeta vista y no abierta, o descartada sin abrir, se puede abrir otro día.
+    """
+    if tracked.origin is OfferOrigin.LEGACY:
+        return True
+    if tracked.origin is not OfferOrigin.LINKEDIN:
+        return False
+    if tracked.status is OfferStatus.DISCOVERED:
+        return False
+    if tracked.status is OfferStatus.EXCLUDED:
+        return tracked.offer is not None
+    return True
+
+
+def known_linkedin_ids(tracked: Sequence[TrackedOffer]) -> frozenset[str]:
+    """Identificadores que una lectura de LinkedIn no vuelve a abrir."""
+    return frozenset(
+        item.identity.offer_id for item in tracked if counts_as_known(item)
+    )
+
+
+def mark_of(
+    identity: OfferIdentity, tracked: Sequence[TrackedOffer]
+) -> OfferMark | None:
+    """La marca de la misma oferta en cualquier fila guardada, sea cual sea su origen."""
+    return next(
+        (
+            item.mark
+            for item in tracked
+            if item.mark is not None and same_identity(identity, item.identity)
+        ),
+        None,
+    )
+
+
 @dataclass(frozen=True, kw_only=True)
 class Sighting:
-    """Oferta del fichero con la guardada que le corresponde, si la hay."""
+    """Oferta vista con la guardada que le corresponde, si la hay."""
 
     offer: Offer
     tracked: TrackedOffer | None
@@ -72,36 +130,41 @@ class OfferReview:
 
     accepted: tuple[Sighting, ...]
     rejected: tuple[RejectedOffer, ...]
-    # Las descartadas que se guardan: todas menos las duplicadas.
+    # Las descartadas que se guardan: todas menos las duplicadas y las marcadas.
     rejected_sightings: tuple[Sighting, ...]
 
 
 def review_offers(
-    offers: Sequence[Offer], criteria: Criteria, tracked: Sequence[TrackedOffer]
+    offers: Sequence[Offer],
+    criteria: Criteria,
+    tracked: Sequence[TrackedOffer],
+    *,
+    origin: OfferOrigin = OfferOrigin.LOCAL,
 ) -> OfferReview:
-    """Empareja cada oferta con su guardada y separa aceptadas de descartadas."""
+    """Empareja cada oferta con su guardada del mismo origen y separa las aceptadas.
+
+    La marca se busca en todas las guardadas, de cualquier origen.
+    """
     accepted: list[Sighting] = []
     rejected: list[RejectedOffer] = []
     rejected_sightings: list[Sighting] = []
-    unmatched = list(tracked)
+    unmatched = [item for item in tracked if item.origin is origin]
     for position, offer in enumerate(offers):
         previous = offers[:position]
         duplicate = any(
             same_identity(offer.identity, earlier.identity) for earlier in previous
         )
         match = None if duplicate else _take_match(offer, unmatched)
+        mark = None if duplicate else mark_of(offer.identity, tracked)
         sighting = Sighting(offer=offer, tracked=match)
         rejections = offer_rejections(
-            offer,
-            previous=previous,
-            criteria=criteria,
-            mark=match.mark if match else None,
+            offer, previous=previous, criteria=criteria, mark=mark
         )
         if not rejections:
             accepted.append(sighting)
             continue
         rejected.append(RejectedOffer(offer=offer, rejections=rejections))
-        if not duplicate:
+        if not duplicate and mark is None:
             rejected_sightings.append(sighting)
     return OfferReview(
         accepted=tuple(accepted),
@@ -118,37 +181,43 @@ def _take_match(offer: Offer, unmatched: list[TrackedOffer]) -> TrackedOffer | N
     return None
 
 
-def scoring_fingerprint(
+def record(
+    tracked: TrackedOffer | None,
     *,
-    offer: Offer,
-    profile: Profile,
-    criteria: Criteria,
-    model: str,
-    similar: Sequence[SimilarOffer] = (),
-) -> str:
-    """Huella de todo lo que decide una nota, parecidas incluidas sin su orden."""
-    # El repr de dataclasses congeladas, tuplas y enums es estable entre ejecuciones.
-    decided: tuple[object, ...] = (offer, profile, criteria, model)
-    if similar:
-        # Sin parecidas la huella es la de siempre: las notas guardadas siguen valiendo.
-        decided += (sorted((item.offer_id, item.mark.value) for item in similar),)
-    content = repr(decided)
-    return hashlib.sha256(content.encode()).hexdigest()
+    identity: OfferIdentity,
+    origin: OfferOrigin,
+    status: OfferStatus,
+    today: date,
+    score: StoredScore | None = None,
+    description: str | None = None,
+    offer: Offer | None = None,
+    seen_today: bool = True,
+) -> TrackedOffer:
+    """La oferta tal como se guarda; sin nota nueva ni detalle nuevo quedan los anteriores.
 
-
-def reuse_score(
-    sighting: Sighting, *, fingerprint: str, rubric: Rubric
-) -> ScoredOffer | None:
-    """La nota guardada, solo si se puso con la misma huella."""
-    tracked = sighting.tracked
-    if (
-        tracked is None
-        or tracked.score is None
-        or tracked.score.fingerprint != fingerprint
-    ):
-        return None
-    return score_offer(
-        offer=sighting.offer, aspects=tracked.score.aspects, rubric=rubric
+    `seen_today` es `False` cuando se reevalúa una guardada que hoy no se vio.
+    """
+    if tracked is None:
+        return TrackedOffer(
+            key=None,
+            identity=identity,
+            origin=origin,
+            status=status,
+            mark=None,
+            first_seen=today,
+            last_seen=today,
+            score=score,
+            description=description,
+            offer=offer,
+        )
+    return replace(
+        tracked,
+        identity=identity,
+        status=status,
+        last_seen=today if seen_today else tracked.last_seen,
+        score=tracked.score if score is None else score,
+        description=tracked.description if description is None else description,
+        offer=tracked.offer if offer is None else offer,
     )
 
 
@@ -158,26 +227,16 @@ def record_sighting(
     status: OfferStatus,
     score: StoredScore | None,
     today: date,
+    origin: OfferOrigin = OfferOrigin.LOCAL,
 ) -> TrackedOffer:
-    """La oferta tal como se guarda tras verla hoy; sin nota nueva queda la anterior."""
-    tracked = sighting.tracked
-    if tracked is None:
-        return TrackedOffer(
-            key=None,
-            identity=sighting.offer.identity,
-            status=status,
-            mark=None,
-            first_seen=today,
-            last_seen=today,
-            score=score,
-            description=sighting.offer.description,
-        )
-    return replace(
-        tracked,
+    """La oferta del fichero tal como se guarda tras verla hoy."""
+    return record(
+        sighting.tracked,
         identity=sighting.offer.identity,
+        origin=origin,
         status=status,
-        last_seen=today,
-        score=tracked.score if score is None else score,
+        today=today,
+        score=score,
         description=sighting.offer.description,
     )
 
@@ -188,5 +247,20 @@ def find_by_offer_id(
     """La primera guardada con ese identificador."""
     return next(
         (item for item in tracked if same_text(item.identity.offer_id, offer_id)),
+        None,
+    )
+
+
+def find_linkedin(
+    tracked: Sequence[TrackedOffer], offer_id: str
+) -> TrackedOffer | None:
+    """La guardada de LinkedIn con ese identificador."""
+    return next(
+        (
+            item
+            for item in tracked
+            if item.origin is OfferOrigin.LINKEDIN
+            and same_text(item.identity.offer_id, offer_id)
+        ),
         None,
     )

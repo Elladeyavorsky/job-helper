@@ -1,4 +1,4 @@
-"""Eventos del registro de actividad y topes de la lectura de LinkedIn."""
+"""Eventos del registro de actividad de LinkedIn."""
 
 from dataclasses import FrozenInstanceError
 from datetime import date, datetime
@@ -9,8 +9,6 @@ from job_helper.domain import (
     ActivityEntry,
     ActivityEvent,
     DomainError,
-    Limits,
-    ReadingBudget,
     StopReason,
     opened_offers_on,
 )
@@ -23,16 +21,6 @@ PLAIN_EVENTS = [ActivityEvent.START, ActivityEvent.SEARCH, ActivityEvent.END]
 
 def _opened(at: datetime) -> ActivityEntry:
     return ActivityEntry(at=at, event=ActivityEvent.OFFER_OPENED, url=URL)
-
-
-def _budget(**changes: int) -> ReadingBudget:
-    values = {
-        "max_searches": 2,
-        "max_offers_opened": 3,
-        "max_offers_opened_per_day": 10,
-        "opened_before": 0,
-    }
-    return ReadingBudget(**(values | changes))
 
 
 def _assert_invalid(field: str, **entry: object) -> DomainError:
@@ -57,6 +45,11 @@ def test_event_and_reason_keys_are_stable() -> None:
         "max_offers_opened",
         "max_offers_opened_per_day",
         "captcha",
+        "checkpoint",
+        "challenge_frame",
+        "unusual_activity",
+        "restricted",
+        "session_closed",
         "verification",
         "interrupted",
         "error",
@@ -160,89 +153,6 @@ def test_opened_offers_on_counts_only_that_day() -> None:
     assert opened_offers_on((), TODAY) == 0
 
 
-def test_budget_from_limits_has_no_attempts() -> None:
-    limits = Limits(
-        max_searches=4,
-        max_offers_opened=5,
-        max_offers_opened_per_day=6,
-        fit_threshold=70,
-    )
-
-    budget = ReadingBudget.from_limits(limits, opened_before=2)
-
-    assert budget == ReadingBudget(
-        max_searches=4,
-        max_offers_opened=5,
-        max_offers_opened_per_day=6,
-        opened_before=2,
-        searches=0,
-        offers_opened=0,
-    )
-
-
-def test_budget_counts_attempts_without_changing_the_original() -> None:
-    budget = _budget()
-
-    searched = budget.with_search()
-    opened = searched.with_offer_opened()
-
-    assert (budget.searches, budget.offers_opened) == (0, 0)
-    assert (searched.searches, searched.offers_opened) == (1, 0)
-    assert (opened.searches, opened.offers_opened) == (1, 1)
-
-
-def test_budget_stops_before_search_over_limit() -> None:
-    # Escenario 2
-    budget = _budget(max_searches=2)
-
-    assert budget.stop_before_search() is None
-    budget = budget.with_search()
-    assert budget.stop_before_search() is None
-    budget = budget.with_search()
-    assert budget.stop_before_search() is StopReason.MAX_SEARCHES
-    # El tope de búsquedas no impide abrir ofertas.
-    assert budget.stop_before_opening() is None
-
-
-def test_budget_stops_before_opening_over_run_limit() -> None:
-    budget = _budget(max_offers_opened=1)
-
-    assert budget.stop_before_opening() is None
-    budget = budget.with_offer_opened()
-    assert budget.stop_before_opening() is StopReason.MAX_OFFERS_OPENED
-    # El tope de ofertas de la ejecución no impide buscar.
-    assert budget.stop_before_search() is None
-
-
-@pytest.mark.parametrize("opened_before", [3, 4])
-def test_budget_with_exhausted_day_stops_search_and_opening(
-    opened_before: int,
-) -> None:
-    budget = _budget(max_offers_opened_per_day=3, opened_before=opened_before)
-
-    assert budget.stop_before_search() is StopReason.MAX_OFFERS_OPENED_PER_DAY
-    assert budget.stop_before_opening() is StopReason.MAX_OFFERS_OPENED_PER_DAY
-
-
-def test_budget_adds_run_attempts_to_the_day() -> None:
-    budget = _budget(max_offers_opened_per_day=3, opened_before=1)
-
-    budget = budget.with_offer_opened()
-    assert budget.stop_before_opening() is None
-    budget = budget.with_offer_opened()
-    assert budget.stop_before_opening() is StopReason.MAX_OFFERS_OPENED_PER_DAY
-
-
-def test_daily_limit_wins_when_both_stop_the_same_attempt() -> None:
-    # RF-05
-    budget = _budget(
-        max_searches=0, max_offers_opened=1, max_offers_opened_per_day=1
-    ).with_offer_opened()
-
-    assert budget.stop_before_search() is StopReason.MAX_OFFERS_OPENED_PER_DAY
-    assert budget.stop_before_opening() is StopReason.MAX_OFFERS_OPENED_PER_DAY
-
-
 def test_skipped_offers_do_not_count_as_opened() -> None:
     # Escenario 11 y RF-07
     entries = (
@@ -253,3 +163,9 @@ def test_skipped_offers_do_not_count_as_opened() -> None:
 
     assert opened_offers_on(entries, TODAY) == 1
     assert opened_offers_on(entries[1:], TODAY) == 0
+
+
+def test_every_risk_signal_is_a_stop_reason() -> None:
+    from job_helper.domain import RiskSignal
+
+    assert {signal.value for signal in RiskSignal} <= {r.value for r in StopReason}

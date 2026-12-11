@@ -1,490 +1,224 @@
-"""Seguimiento de ofertas entre ejecuciones."""
+"""Seguimiento de ofertas: estados, origen, ofertas conocidas, marcas y registros."""
 
-import hashlib
-from dataclasses import fields, replace
+from dataclasses import replace
 from datetime import date
 
 import pytest
+from support import CRITERIA, TODAY, make_criteria, make_offer, make_tracked
 
 from job_helper.domain import (
     AspectScore,
-    Criteria,
-    Exclusions,
-    Limits,
-    Modality,
-    ModelGuidance,
-    Offer,
-    OfferIdentity,
     OfferMark,
+    OfferOrigin,
     OfferStatus,
-    Preferences,
-    Profile,
-    Rubric,
     RubricAspect,
-    SalaryPreference,
-    ScoringRules,
-    Search,
-    Sighting,
-    SimilarOffer,
     StoredScore,
-    TrackedOffer,
+    counts_as_known,
     find_by_offer_id,
+    find_linkedin,
+    known_linkedin_ids,
+    mark_of,
+    record,
     record_sighting,
-    reuse_score,
     review_offers,
-    score_offer,
-    scoring_fingerprint,
 )
 
-BEFORE = date(2026, 1, 10)
-TODAY = date(2026, 2, 20)
-
-CRITERIA = Criteria(
-    searches=(
-        Search(
-            roles=("rol",),
-            locations=("lugar",),
-            modality=Modality.REMOTE,
-            posted_within="r86400",
-        ),
+YESTERDAY = date(2026, 12, 10)
+SCORE = StoredScore(
+    aspects=tuple(
+        AspectScore(aspect=aspect, score=50, reason="motivo") for aspect in RubricAspect
     ),
-    limits=Limits(
-        max_searches=1,
-        max_offers_opened=1,
-        max_offers_opened_per_day=1,
-        fit_threshold=70,
-    ),
-    preferences=Preferences(
-        levels=(),
-        modalities=(),
-        hybrid_locations=(),
-        salary=SalaryPreference(minimum=30000, desired=(35000, 40000)),
-        company_types=(),
-        prefers_own_product=True,
-        sectors=(),
-        contract_preferred="indefinido",
-        contract_accepted=(),
-    ),
-    exclusions=Exclusions(
-        seniority=(),
-        modalities=(),
-        hybrid_outside_preferred_locations=False,
-        salary_below_minimum=False,
-        title_words=("Java",),
-        description_words=(),
-        sectors=(),
-        contract_types=(),
-    ),
-    accepted_languages=("español",),
-    model_guidance=ModelGuidance(penalize=()),
-    rubric=Rubric(
-        role_fit=30,
-        stack_fit=20,
-        seniority=15,
-        modality_and_location=10,
-        salary=10,
-        company_and_sector=15,
-    ),
-    rules=ScoringRules(missing_data_does_not_penalize=True),
-)
-
-PROFILE = Profile(
-    summary="resumen",
-    experience="experiencia",
-    education="formación",
-    stack_mastered="dominado",
-    stack_learning="aprendiendo",
-    languages="idiomas",
-    looking_for="busco",
-    not_wanted="no quiero",
-    ideal_offer_examples="ideales",
-    rejected_offer_examples="rechazadas",
-)
-
-ASPECTS = tuple(
-    AspectScore(aspect=aspect, score=80, reason="motivo") for aspect in RubricAspect
+    total=50,
 )
 
 
-def _offer(name: str = "1", /, **changes: object) -> Offer:
-    data = {
-        "offer_id": name,
-        "url": f"https://example.com/{name}",
-        "title": f"Puesto {name}",
-        "company": "Empresa",
-        "description": "descripción",
-    }
-    return Offer(**data | changes)
-
-
-def _tracked(
-    offer: Offer,
-    *,
-    key: int = 1,
-    mark: OfferMark | None = None,
-    score: StoredScore | None = None,
-) -> TrackedOffer:
-    return TrackedOffer(
-        key=key,
-        identity=offer.identity,
-        status=OfferStatus.SEEN,
-        mark=mark,
-        first_seen=BEFORE,
-        last_seen=BEFORE,
-        score=score,
-    )
-
-
-def _score(fingerprint: str = "huella") -> StoredScore:
-    return StoredScore(aspects=ASPECTS, total=80.0, fingerprint=fingerprint)
-
-
-def _reasons(review) -> dict[str, list[tuple[str, str | None]]]:
-    return {
-        item.offer.offer_id: [(r.reason.value, r.detail) for r in item.rejections]
-        for item in review.rejected
-    }
-
-
-def test_status_and_mark_values_are_stable() -> None:
-    assert [status.value for status in OfferStatus] == ["seen", "rejected", "scored"]
+def test_status_origin_and_mark_values_are_stable() -> None:
+    assert [status.value for status in OfferStatus] == [
+        "discovered",
+        "opened",
+        "pending_after_risk",
+        "scored",
+        "excluded",
+        "rejected",
+        "seen",
+    ]
+    assert [origin.value for origin in OfferOrigin] == ["linkedin", "local", "legacy"]
     assert [mark.value for mark in OfferMark] == ["applied", "not_interested"]
 
 
-SAVED = {
-    "offer_id": "Ref-Á",
-    "url": "https://example.com/guardada",
-    "title": "Programación Python",
-    "company": "Compañía Ejemplo",
-    "location": "Villaejemplo",
-}
-
-
 @pytest.mark.parametrize(
-    "changes",
+    ("origin", "status", "with_offer", "known"),
     [
-        {"offer_id": " ref-a "},
-        {"url": "HTTPS://EXAMPLE.COM/guardada "},
-        {
-            "title": " programacion   PYTHON",
-            "company": "compania  ejemplo",
-            "location": "VILLAEJEMPLO ",
-        },
+        (OfferOrigin.LINKEDIN, OfferStatus.DISCOVERED, False, False),
+        (OfferOrigin.LINKEDIN, OfferStatus.OPENED, True, True),
+        (OfferOrigin.LINKEDIN, OfferStatus.PENDING_AFTER_RISK, True, True),
+        (OfferOrigin.LINKEDIN, OfferStatus.SCORED, True, True),
+        # Descartada sin abrir: se puede volver a evaluar si aparece.
+        (OfferOrigin.LINKEDIN, OfferStatus.EXCLUDED, False, False),
+        # Descartada tras abrirla: no se reabre, se reevalúa con lo guardado.
+        (OfferOrigin.LINKEDIN, OfferStatus.EXCLUDED, True, True),
+        (OfferOrigin.LEGACY, OfferStatus.SEEN, False, True),
+        (OfferOrigin.LEGACY, OfferStatus.REJECTED, False, True),
+        (OfferOrigin.LEGACY, OfferStatus.SCORED, False, True),
+        (OfferOrigin.LOCAL, OfferStatus.SCORED, False, False),
     ],
-    ids=["offer_id", "url", "title_company_location"],
 )
-def test_review_matches_tracked_offer(changes: dict) -> None:
-    saved = _tracked(Offer(**SAVED, description=""))
-    offer = _offer("otra", **changes)
-
-    review = review_offers([offer], CRITERIA, [saved])
-
-    assert review.accepted == (Sighting(offer=offer, tracked=saved),)
-    assert review.rejected == ()
-
-
-@pytest.mark.parametrize(
-    ("saved_location", "location"),
-    [("Madrid", None), (None, "Madrid"), (None, None), ("Madrid", "Villaejemplo")],
-)
-def test_title_and_company_need_the_same_location(
-    saved_location: str | None, location: str | None
+def test_counts_as_known(
+    origin: OfferOrigin, status: OfferStatus, with_offer: bool, known: bool
 ) -> None:
-    # CB-03
-    saved = _tracked(_offer("a", title="Puesto", location=saved_location))
-    offer = _offer("b", title="Puesto", location=location)
+    tracked = make_tracked(origin=origin, status=status, with_offer=with_offer)
 
-    review = review_offers([offer], CRITERIA, [saved])
-
-    assert review.accepted == (Sighting(offer=offer, tracked=None),)
+    assert counts_as_known(tracked) is known
 
 
-def test_tracked_offer_matches_once() -> None:
-    # CB-02: cuenta la primera guardada y cada una se asigna una sola vez.
-    first = _tracked(_offer("a", location="Villaejemplo"), key=1)
-    second = _tracked(_offer("b"), key=2)
-    # Coincide con las dos guardadas.
-    both = _offer("a", url="https://example.com/b")
-    # Solo coincide con la primera, ya tomada, y no repite a `both`.
-    taken = _offer(
-        "c", url="https://example.com/c", title="Puesto a", location="Villaejemplo"
-    )
-
-    review = review_offers([both, taken], CRITERIA, [first, second])
-
-    assert review.accepted == (
-        Sighting(offer=both, tracked=first),
-        Sighting(offer=taken, tracked=None),
-    )
-
-
-def test_later_offer_takes_the_next_free_match() -> None:
-    first = _tracked(_offer("a", location="Villaejemplo"), key=1)
-    second = _tracked(_offer("b", title="Puesto a", location="Villaejemplo"), key=2)
-    offers = [
-        _offer("a"),
-        _offer("c", title="Puesto a", location="Villaejemplo"),
+def test_known_linkedin_ids() -> None:
+    tracked = [
+        make_tracked("a", status=OfferStatus.SCORED),
+        make_tracked("b", status=OfferStatus.DISCOVERED),
+        make_tracked("c", origin=OfferOrigin.LEGACY, status=OfferStatus.SEEN),
+        make_tracked("d", origin=OfferOrigin.LOCAL),
     ]
 
-    review = review_offers(offers, CRITERIA, [first, second])
-
-    assert [item.tracked for item in review.accepted] == [first, second]
+    assert known_linkedin_ids(tracked) == frozenset({"a", "c"})
 
 
-def test_duplicate_does_not_look_for_a_tracked_offer() -> None:
-    # RF-05
-    saved = _tracked(_offer("b"), mark=OfferMark.APPLIED)
-    original = _offer("a")
-    duplicate = _offer("b", url="https://example.com/a")
-    offers = [original, duplicate]
+def test_mark_is_found_in_any_origin_by_identity() -> None:
+    marked = make_tracked("x", origin=OfferOrigin.LEGACY, mark=OfferMark.NOT_INTERESTED)
+    offer = make_offer("x")
 
-    review = review_offers(offers, CRITERIA, [saved])
+    assert mark_of(offer.identity, [make_tracked("y"), marked]) is (
+        OfferMark.NOT_INTERESTED
+    )
+    assert mark_of(make_offer("z").identity, [marked]) is None
 
-    assert review.accepted == (Sighting(offer=original, tracked=None),)
-    assert _reasons(review) == {"b": [("duplicate", "a")]}
-    assert review.rejected_sightings == ()
+
+def test_review_matches_only_rows_of_the_same_origin() -> None:
+    legacy = make_tracked("a", origin=OfferOrigin.LEGACY)
+    local = make_tracked("a", key=2, origin=OfferOrigin.LOCAL)
+
+    only_legacy = review_offers([make_offer("a")], CRITERIA, [legacy])
+    with_local = review_offers([make_offer("a")], CRITERIA, [legacy, local])
+
+    # Una oferta del fichero con una fila legacy se reprocesa como nueva.
+    assert only_legacy.accepted[0].tracked is None
+    assert with_local.accepted[0].tracked is local
 
 
 @pytest.mark.parametrize("mark", list(OfferMark))
-def test_marked_offer_is_rejected_with_its_mark(mark: OfferMark) -> None:
-    saved = _tracked(_offer("a"), mark=mark)
-    offer = _offer("a")
+def test_marked_offer_is_rejected_whatever_the_origin(mark: OfferMark) -> None:
+    legacy = make_tracked("a", origin=OfferOrigin.LEGACY, mark=mark)
 
-    review = review_offers([offer], CRITERIA, [saved])
+    review = review_offers([make_offer("a")], CRITERIA, [legacy])
 
     assert review.accepted == ()
-    assert _reasons(review) == {"a": [(mark.value, None)]}
-    assert review.rejected_sightings == (Sighting(offer=offer, tracked=saved),)
+    assert [r.reason.value for r in review.rejected[0].rejections] == [mark.value]
+    # La marcada no se vuelve a guardar: su fila ya tiene la marca.
+    assert review.rejected_sightings == ()
 
 
-def test_review_keeps_the_file_order() -> None:
-    offers = [
-        _offer("excluida", title="Java"),
-        _offer("buena"),
-        _offer("buena"),
-        _offer("marcada"),
-        _offer("otra"),
-    ]
-    saved = _tracked(offers[3], mark=OfferMark.NOT_INTERESTED)
+def test_excluded_local_offer_is_saved() -> None:
+    criteria = make_criteria(**{"exclusions.title_words": ("puesto",)})
 
-    review = review_offers(offers, CRITERIA, [saved])
+    review = review_offers([make_offer("a")], criteria, [])
 
-    assert [item.offer for item in review.accepted] == [offers[1], offers[4]]
-    assert [item.offer for item in review.rejected] == [offers[0], *offers[2:4]]
-    assert [item.offer for item in review.rejected_sightings] == [offers[0], offers[3]]
+    assert len(review.rejected_sightings) == 1
 
 
-def _fingerprint(**changes: object) -> str:
-    data = {
-        "offer": _offer(),
-        "profile": PROFILE,
-        "criteria": CRITERIA,
-        "model": "modelo",
-    }
-    return scoring_fingerprint(**data | changes)
+def test_duplicate_does_not_look_for_a_tracked_offer() -> None:
+    tracked = make_tracked("a", origin=OfferOrigin.LOCAL)
 
+    review = review_offers([make_offer("a"), make_offer("a")], CRITERIA, [tracked])
 
-OFFER_CHANGES = {
-    "offer_id": "2",
-    "url": "https://example.com/2",
-    "title": "Otro",
-    "company": "Otra",
-    "description": "otra",
-    "location": "Madrid",
-    "modality": Modality.REMOTE,
-    "seniority": "junior",
-    "salary_min": 1000,
-    "salary_max": 2000,
-    "contract_type": "temporal",
-    "sector": "salud",
-    "required_languages": ("inglés",),
-}
-
-
-def test_fingerprint_is_stable_for_equal_inputs() -> None:
-    again = _fingerprint(
-        offer=_offer(), profile=replace(PROFILE), criteria=replace(CRITERIA)
-    )
-
-    assert _fingerprint() == again
-    assert len(again) == 64
-    assert set(again) <= set("0123456789abcdef")
-
-
-@pytest.mark.parametrize(
-    "changes",
-    [
-        *(
-            {"offer": replace(_offer(), **{name: value})}
-            for name, value in OFFER_CHANGES.items()
-        ),
-        *(
-            {"profile": replace(PROFILE, **{field.name: "cambiado"})}
-            for field in fields(Profile)
-        ),
-        {"criteria": replace(CRITERIA, accepted_languages=("inglés",))},
-        {
-            "criteria": replace(
-                CRITERIA, rules=ScoringRules(missing_data_does_not_penalize=False)
-            )
-        },
-        {"model": "otro-modelo"},
-    ],
-)
-def test_fingerprint_changes_with_each_input(changes: dict) -> None:
-    assert _fingerprint(**changes) != _fingerprint()
-
-
-def _similar(offer_id: str, mark: OfferMark = OfferMark.APPLIED) -> SimilarOffer:
-    return SimilarOffer(offer_id=offer_id, mark=mark, title="Puesto", company="Otra")
-
-
-def test_fingerprint_without_similar_is_unchanged() -> None:
-    # Escenario 8
-    decided = (_offer(), PROFILE, CRITERIA, "modelo")
-    previous = hashlib.sha256(repr(decided).encode()).hexdigest()
-
-    assert _fingerprint() == previous
-    assert _fingerprint(similar=()) == previous
-
-
-def test_fingerprint_ignores_similar_order() -> None:
-    # Escenario 8
-    first, second = _similar("x"), _similar("y", OfferMark.NOT_INTERESTED)
-
-    assert _fingerprint(similar=(first, second)) == _fingerprint(
-        similar=(second, first)
-    )
-
-
-@pytest.mark.parametrize(
-    "similar",
-    [
-        (_similar("x"),),
-        (_similar("x", OfferMark.NOT_INTERESTED),),
-        (_similar("x"), _similar("y")),
-    ],
-    ids=["one", "other_mark", "two"],
-)
-def test_fingerprint_changes_with_similar(similar: tuple[SimilarOffer, ...]) -> None:
-    # Escenario 7
-    assert _fingerprint(similar=similar) != _fingerprint()
-
-
-def test_every_offer_field_is_covered_by_the_fingerprint_test() -> None:
-    assert set(OFFER_CHANGES) == {field.name for field in fields(Offer)}
-
-
-def test_score_with_the_same_fingerprint_is_reused() -> None:
-    offer = _offer()
-    sighting = Sighting(offer=offer, tracked=_tracked(offer, score=_score()))
-
-    reused = reuse_score(sighting, fingerprint="huella", rubric=CRITERIA.rubric)
-
-    assert reused == score_offer(offer=offer, aspects=ASPECTS, rubric=CRITERIA.rubric)
-
-
-@pytest.mark.parametrize(
-    "tracked",
-    [
-        None,
-        _tracked(_offer()),
-        _tracked(_offer(), score=_score("otra-huella")),
-    ],
-    ids=["new", "without_score", "other_fingerprint"],
-)
-def test_score_is_not_reused(tracked: TrackedOffer | None) -> None:
-    sighting = Sighting(offer=_offer(), tracked=tracked)
-
-    assert reuse_score(sighting, fingerprint="huella", rubric=CRITERIA.rubric) is None
+    assert review.accepted[0].tracked is tracked
+    assert [r.reason.value for r in review.rejected[0].rejections] == ["duplicate"]
+    assert review.rejected_sightings == ()
 
 
 def test_record_new_offer() -> None:
-    offer = _offer(location="Madrid")
+    offer = make_offer("n")
 
-    recorded = record_sighting(
-        Sighting(offer=offer, tracked=None),
-        status=OfferStatus.SCORED,
-        score=_score(),
-        today=TODAY,
-    )
-
-    assert recorded == TrackedOffer(
-        key=None,
+    new = record(
+        None,
         identity=offer.identity,
-        status=OfferStatus.SCORED,
-        mark=None,
-        first_seen=TODAY,
-        last_seen=TODAY,
-        score=_score(),
+        origin=OfferOrigin.LINKEDIN,
+        status=OfferStatus.PENDING_AFTER_RISK,
+        today=TODAY,
         description=offer.description,
+        offer=offer,
     )
 
+    assert new.key is None
+    assert new.mark is None
+    assert (new.first_seen, new.last_seen) == (TODAY, TODAY)
+    assert new.offer is offer
+    assert new.origin is OfferOrigin.LINKEDIN
 
-@pytest.mark.parametrize(
-    ("score", "expected"),
-    [(None, _score("anterior")), (_score("nueva"), _score("nueva"))],
-    ids=["keeps_previous", "replaces"],
-)
-def test_record_known_offer(score: StoredScore | None, expected: StoredScore) -> None:
-    saved = _tracked(
-        _offer("a"), key=7, mark=OfferMark.APPLIED, score=_score("anterior")
-    )
-    offer = _offer("a", title="Título nuevo", company="Nueva", location="Madrid")
 
-    recorded = record_sighting(
-        Sighting(offer=offer, tracked=saved),
-        status=OfferStatus.REJECTED,
-        score=score,
-        today=TODAY,
-    )
-
-    assert recorded == TrackedOffer(
-        key=7,
-        identity=offer.identity,
-        status=OfferStatus.REJECTED,
+def test_record_keeps_key_mark_first_seen_score_and_offer() -> None:
+    old = make_tracked(
+        "a",
+        key=9,
         mark=OfferMark.APPLIED,
-        first_seen=BEFORE,
-        last_seen=TODAY,
-        score=expected,
-        description=offer.description,
+        first_seen=YESTERDAY,
+        last_seen=YESTERDAY,
+        score=SCORE,
+        with_offer=True,
     )
 
+    updated = record(
+        old,
+        identity=old.identity,
+        origin=OfferOrigin.LINKEDIN,
+        status=OfferStatus.EXCLUDED,
+        today=TODAY,
+    )
 
-@pytest.mark.parametrize("mark", [OfferMark.NOT_INTERESTED, None])
+    assert updated.key == 9
+    assert updated.mark is OfferMark.APPLIED
+    assert updated.first_seen == YESTERDAY
+    assert updated.last_seen == TODAY
+    assert updated.score == SCORE
+    assert updated.offer == old.offer
+    assert updated.status is OfferStatus.EXCLUDED
+
+
+def test_reevaluated_offer_keeps_its_last_seen() -> None:
+    old = make_tracked("a", last_seen=YESTERDAY, with_offer=True)
+
+    updated = record(
+        old,
+        identity=old.identity,
+        origin=OfferOrigin.LINKEDIN,
+        status=OfferStatus.SCORED,
+        today=TODAY,
+        seen_today=False,
+    )
+
+    assert updated.last_seen == YESTERDAY
+
+
+def test_record_sighting_is_local_by_default() -> None:
+    review = review_offers([make_offer("a")], CRITERIA, [])
+
+    saved = record_sighting(
+        review.accepted[0], status=OfferStatus.SCORED, score=SCORE, today=TODAY
+    )
+
+    assert saved.origin is OfferOrigin.LOCAL
+    assert saved.score == SCORE
+
+
+@pytest.mark.parametrize("mark", [*OfferMark, None])
 def test_with_mark_returns_a_copy(mark: OfferMark | None) -> None:
-    saved = _tracked(_offer(), mark=OfferMark.APPLIED)
+    tracked = make_tracked()
 
-    changed = saved.with_mark(mark)
-
-    assert changed == replace(saved, mark=mark)
-    assert saved.mark is OfferMark.APPLIED
+    assert tracked.with_mark(mark) == replace(tracked, mark=mark)
 
 
-def test_find_by_offer_id_returns_the_first_saved() -> None:
-    # CB-08
-    first = _tracked(_offer("Ref-Á"), key=1)
-    second = _tracked(_offer("ref-a"), key=2)
+def test_find_by_offer_id_and_find_linkedin() -> None:
+    legacy = make_tracked("a", key=1, origin=OfferOrigin.LEGACY)
+    linkedin = make_tracked("a", key=2)
 
-    assert find_by_offer_id([first, second], " REF-A ") is first
-
-
-@pytest.mark.parametrize("offer_id", ["otra", "", "https://example.com/a"])
-def test_find_by_offer_id_without_match(offer_id: str) -> None:
-    saved = TrackedOffer(
-        key=1,
-        identity=OfferIdentity(
-            offer_id="a",
-            url="https://example.com/a",
-            title="Puesto",
-            company="Empresa",
-            location=None,
-        ),
-        status=OfferStatus.SEEN,
-        mark=None,
-        first_seen=BEFORE,
-        last_seen=BEFORE,
-        score=None,
-    )
-
-    assert find_by_offer_id([saved], offer_id) is None
+    assert find_by_offer_id([legacy, linkedin], " A ") is legacy
+    assert find_linkedin([legacy, linkedin], "a") is linkedin
+    assert find_linkedin([legacy], "a") is None

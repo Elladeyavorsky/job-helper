@@ -18,30 +18,59 @@ CODES = [
     ("criteria", "order", Kind.VALIDATION),
     ("criteria", "total", Kind.VALIDATION),
     ("criteria", "budget", Kind.VALIDATION),
+    ("criteria", "limit_exceeded", Kind.VALIDATION),
+    ("criteria", "outdated", Kind.VALIDATION),
     ("offer", "not_found", Kind.NOT_FOUND),
     ("offer", "malformed", Kind.VALIDATION),
     ("offer", "missing", Kind.VALIDATION),
     ("offer", "unexpected", Kind.VALIDATION),
     ("offer", "invalid", Kind.VALIDATION),
     ("offer", "order", Kind.VALIDATION),
-    ("score", "malformed", Kind.VALIDATION),
-    ("score", "missing", Kind.VALIDATION),
-    ("score", "unexpected", Kind.VALIDATION),
-    ("score", "invalid", Kind.VALIDATION),
-    ("model", "unreachable", Kind.UNAVAILABLE),
-    ("model", "not_installed", Kind.NOT_FOUND),
-    ("model", "invalid", Kind.VALIDATION),
     ("store", "malformed", Kind.VALIDATION),
+    ("store", "migration_failed", Kind.CONFLICT),
     ("mark", "unknown", Kind.NOT_FOUND),
     ("mark", "invalid", Kind.VALIDATION),
     ("activity", "malformed", Kind.VALIDATION),
     ("activity", "invalid", Kind.VALIDATION),
-    ("linkedin", "captcha", Kind.UNAVAILABLE),
-    ("linkedin", "verification", Kind.UNAVAILABLE),
+    ("linkedin", "risk", Kind.UNAVAILABLE),
     ("linkedin", "session", Kind.UNAVAILABLE),
     ("linkedin", "malformed", Kind.VALIDATION),
+    ("linkedin", "search", Kind.UNAVAILABLE),
+    ("linkedin", "unstable", Kind.UNAVAILABLE),
+    ("linkedin", "location_not_found", Kind.VALIDATION),
+    ("run", "blocked", Kind.CONFLICT),
     ("browser", "in_use", Kind.CONFLICT),
+    ("memory", "unreachable", Kind.UNAVAILABLE),
 ]
+
+
+def test_catalog_is_exactly_the_listed_codes() -> None:
+    from job_helper.domain.errors import _CATALOG
+
+    catalog = {
+        (label, reason) for label, reasons in _CATALOG.items() for reason in reasons
+    }
+
+    assert catalog == {(label, reason) for label, reason, _ in CODES}
+
+
+@pytest.mark.parametrize(
+    ("label", "reason"),
+    [
+        ("score", "invalid"),
+        ("model", "unreachable"),
+        ("model", "not_installed"),
+        ("linkedin", "captcha"),
+        ("linkedin", "verification"),
+    ],
+)
+def test_retired_codes_are_gone(label: str, reason: str) -> None:
+    with pytest.raises(ValueError):
+        domain_error(label, reason)
+
+
+def test_blocked_message_says_how_to_unblock() -> None:
+    assert "data/run-block" in str(domain_error("run", "blocked"))
 
 
 @pytest.mark.parametrize(("label", "reason", "kind"), CODES)
@@ -107,10 +136,11 @@ def test_code_outside_the_catalog_is_rejected(label: str, reason: str) -> None:
     [
         ("activity", "malformed"),
         ("activity", "invalid"),
-        ("linkedin", "captcha"),
-        ("linkedin", "verification"),
+        ("linkedin", "risk"),
         ("linkedin", "session"),
         ("linkedin", "malformed"),
+        ("linkedin", "search"),
+        ("store", "migration_failed"),
     ],
 )
 def test_activity_error_message_does_not_copy_the_cause(

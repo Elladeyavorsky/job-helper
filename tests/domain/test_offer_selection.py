@@ -3,73 +3,31 @@
 from dataclasses import replace
 
 import pytest
+from support import make_criteria, make_offer
 
 from job_helper.domain import (
     Criteria,
-    Exclusions,
-    Limits,
     Modality,
-    ModelGuidance,
     Offer,
     OfferMark,
     OfferSelection,
-    Preferences,
     RejectionReason,
-    Rubric,
     SalaryPreference,
-    ScoringRules,
-    Search,
     select_offers,
 )
-from job_helper.domain.offer_selection import offer_rejections
+from job_helper.domain.offer_selection import exclusion_rejections, offer_rejections
 
-CRITERIA = Criteria(
-    searches=(
-        Search(
-            roles=("rol",),
-            locations=("lugar",),
-            modality=Modality.REMOTE,
-            posted_within="r86400",
-        ),
-    ),
-    limits=Limits(
-        max_searches=1,
-        max_offers_opened=1,
-        max_offers_opened_per_day=1,
-        fit_threshold=70,
-    ),
-    preferences=Preferences(
-        levels=(),
-        modalities=(),
-        hybrid_locations=("Madrid",),
-        salary=SalaryPreference(minimum=30000, desired=(35000, 40000)),
-        company_types=(),
-        prefers_own_product=True,
-        sectors=(),
-        contract_preferred="indefinido",
-        contract_accepted=(),
-    ),
-    exclusions=Exclusions(
-        seniority=("director",),
-        modalities=(Modality.ONSITE,),
-        hybrid_outside_preferred_locations=True,
-        salary_below_minimum=True,
-        title_words=("Java",),
-        description_words=("atención telefónica",),
-        sectors=("apuestas",),
-        contract_types=("prácticas",),
-    ),
-    accepted_languages=("español", "inglés"),
-    model_guidance=ModelGuidance(penalize=()),
-    rubric=Rubric(
-        role_fit=30,
-        stack_fit=20,
-        seniority=15,
-        modality_and_location=10,
-        salary=10,
-        company_and_sector=15,
-    ),
-    rules=ScoringRules(missing_data_does_not_penalize=True),
+CRITERIA = make_criteria(
+    **{
+        "preferences.locations": ("Madrid",),
+        "preferences.salary": SalaryPreference(minimum=30000, desired=40000),
+        "exclusions.seniority": ("director",),
+        "exclusions.modalities": (Modality.ONSITE,),
+        "exclusions.title_words": ("Java",),
+        "exclusions.description_words": ("atención telefónica",),
+        "exclusions.sectors": ("apuestas",),
+        "exclusions.contract_types": ("prácticas",),
+    }
 )
 
 
@@ -108,15 +66,17 @@ def test_reason_values_are_stable() -> None:
         "duplicate",
         "applied",
         "not_interested",
-        "seniority",
-        "modality",
-        "hybrid_location",
-        "salary",
         "title_word",
         "description_word",
+        "technology",
+        "seniority",
+        "company",
         "sector",
         "contract_type",
         "language",
+        "modality",
+        "outside_location",
+        "salary",
     ]
 
 
@@ -241,7 +201,7 @@ def test_field_contains_vetoed_term(
 def test_excluded_modality() -> None:
     selection = select_offers(
         [
-            _offer("presencial", modality=Modality.ONSITE),
+            _offer("presencial", modality=Modality.ONSITE, location="Madrid"),
             _offer("remota", modality=Modality.REMOTE),
         ],
         CRITERIA,
@@ -251,47 +211,95 @@ def test_excluded_modality() -> None:
     assert _accepted(selection) == ["remota"]
 
 
-def test_hybrid_location() -> None:
+def test_outside_location_covers_hybrid_and_onsite() -> None:
+    criteria = _exclusions(modalities=())
     offers = [
         _offer("dentro", modality=Modality.HYBRID, location="MADRID, España"),
         _offer("fuera", modality=Modality.HYBRID, location="Villaejemplo"),
         _offer("pegada", modality=Modality.HYBRID, location="Madridejos"),
+        _offer("presencial-fuera", modality=Modality.ONSITE, location="Villaejemplo"),
+        _offer("presencial-dentro", modality=Modality.ONSITE, location="Madrid"),
+        # Sin lugar no se puede saber si está en uno preferido: se excluye,
+        # como en venturars.
         _offer("sin-lugar", modality=Modality.HYBRID),
         _offer("remota", modality=Modality.REMOTE, location="Villaejemplo"),
         _offer("sin-modalidad", location="Villaejemplo"),
     ]
 
-    selection = select_offers(offers, CRITERIA)
+    selection = select_offers(offers, criteria)
 
     assert _reasons(selection) == {
-        "fuera": [("hybrid_location", None)],
-        "pegada": [("hybrid_location", None)],
+        "fuera": [("outside_location", None)],
+        "pegada": [("outside_location", None)],
+        "presencial-fuera": [("outside_location", None)],
+        "sin-lugar": [("outside_location", None)],
     }
-    assert _accepted(selection) == ["dentro", "sin-lugar", "remota", "sin-modalidad"]
+    assert _accepted(selection) == [
+        "dentro",
+        "presencial-dentro",
+        "remota",
+        "sin-modalidad",
+    ]
 
     disabled = select_offers(
-        offers, _exclusions(hybrid_outside_preferred_locations=False)
+        offers, _exclusions(modalities=(), outside_preferred_locations=False)
     )
 
     assert disabled.accepted == tuple(offers)
 
 
-def test_hybrid_location_without_preferred_cities() -> None:
-    # CB-05: sin ciudades preferidas, toda híbrida con ubicación está fuera.
-    criteria = replace(
-        CRITERIA, preferences=replace(CRITERIA.preferences, hybrid_locations=())
+def test_outside_location_without_preferred_places() -> None:
+    criteria = make_criteria(**{"preferences.locations": ()})
+
+    selection = select_offers(
+        [_offer("con-lugar", modality=Modality.HYBRID, location="Madrid")], criteria
     )
+
+    assert _reasons(selection) == {"con-lugar": [("outside_location", None)]}
+
+
+def test_technology_in_title_or_description() -> None:
+    criteria = _exclusions(technologies=("cobol",))
 
     selection = select_offers(
         [
-            _offer("con-lugar", modality=Modality.HYBRID, location="Madrid"),
-            _offer("sin-lugar", modality=Modality.HYBRID),
+            _offer("titulo", title="COBOL dev"),
+            _offer("texto", description="Mantenimiento en Cobol"),
+            _offer("nada", description="Python"),
         ],
         criteria,
     )
 
-    assert _reasons(selection) == {"con-lugar": [("hybrid_location", None)]}
-    assert _accepted(selection) == ["sin-lugar"]
+    assert _reasons(selection) == {
+        "titulo": [("technology", "cobol")],
+        "texto": [("technology", "cobol")],
+    }
+
+
+def test_excluded_company() -> None:
+    criteria = _exclusions(companies=("Ejemplo Selección",))
+
+    selection = select_offers(
+        [_offer("x", company="EJEMPLO seleccion S.A."), _offer("y")], criteria
+    )
+
+    assert _reasons(selection) == {"x": [("company", "Ejemplo Selección")]}
+
+
+def test_language_named_in_the_text() -> None:
+    selection = select_offers(
+        [
+            _offer("titulo", title="Dev con alemán"),
+            _offer("texto", description="Se requiere French"),
+            _offer("aceptado", description="Inglés B2"),
+        ],
+        CRITERIA,
+    )
+
+    assert _reasons(selection) == {
+        "titulo": [("language", "alemán")],
+        "texto": [("language", "francés")],
+    }
 
 
 def test_salary_below_minimum() -> None:
@@ -315,21 +323,21 @@ def test_salary_below_minimum() -> None:
 def test_required_languages() -> None:
     selection = select_offers(
         [
-            _offer("ingles", required_languages=("Inglés",)),
-            _offer("aleman", required_languages=("alemán",)),
-            _offer("ninguno"),
-            _offer("varios", required_languages=("Francés", " INGLES ", "Alemán")),
-            _offer("nivel", required_languages=("inglés B2",)),
+            _offer("a", required_languages=("Inglés",)),
+            _offer("b", required_languages=("alemán",)),
+            _offer("c"),
+            _offer("d", required_languages=("Francés", " INGLES ", "Alemán")),
+            _offer("e", required_languages=("inglés B2",)),
         ],
         CRITERIA,
     )
 
     assert _reasons(selection) == {
-        "aleman": [("language", "alemán")],
-        "varios": [("language", "Francés"), ("language", "Alemán")],
-        "nivel": [("language", "inglés B2")],
+        "b": [("language", "alemán")],
+        "d": [("language", "Francés"), ("language", "Alemán")],
+        "e": [("language", "inglés B2")],
     }
-    assert _accepted(selection) == ["ingles", "ninguno"]
+    assert _accepted(selection) == ["a", "c"]
 
 
 def test_missing_data_keeps_offer() -> None:
@@ -342,6 +350,7 @@ def test_empty_exclusions() -> None:
     criteria = _exclusions(
         seniority=(),
         modalities=(),
+        outside_preferred_locations=False,
         title_words=(),
         description_words=(),
         sectors=(),
@@ -359,22 +368,24 @@ def test_empty_exclusions() -> None:
     assert select_offers([offer], criteria).accepted == (offer,)
 
 
-def test_all_reasons_in_order() -> None:
+def test_all_reasons_in_venturars_order() -> None:
     criteria = _exclusions(
         seniority=("director", "senior"),
         modalities=(Modality.HYBRID,),
         title_words=("Java", "Becario"),
         description_words=("atención telefónica", "turnos"),
+        technologies=("cobol",),
+        companies=("Otra",),
         sectors=("apuestas", "juego"),
         contract_types=("prácticas", "temporal"),
     )
-    # Cada texto nombra sus términos al revés que los criterios.
     offers = [
         _offer("original"),
         _offer(
             "original",
+            company="Otra S.L.",
             title="Becario Java",
-            description="Turnos de atención telefónica",
+            description="Turnos de atención telefónica en Cobol; alemán",
             location="Villaejemplo",
             modality=Modality.HYBRID,
             seniority="Senior Director",
@@ -393,21 +404,32 @@ def test_all_reasons_in_order() -> None:
         for rejection in selection.rejected[0].rejections
     ] == [
         ("duplicate", "original"),
-        ("seniority", "director"),
-        ("seniority", "senior"),
-        ("modality", "hybrid"),
-        ("hybrid_location", None),
-        ("salary", None),
         ("title_word", "Java"),
         ("title_word", "Becario"),
         ("description_word", "atención telefónica"),
         ("description_word", "turnos"),
+        ("technology", "cobol"),
+        ("seniority", "director"),
+        ("seniority", "senior"),
+        ("company", "Otra"),
         ("sector", "apuestas"),
         ("sector", "juego"),
         ("contract_type", "prácticas"),
         ("contract_type", "temporal"),
         ("language", "alemán"),
+        ("language", "alemán"),
         ("language", "francés"),
+        ("modality", "hybrid"),
+        ("outside_location", None),
+        ("salary", None),
+    ]
+
+
+def test_exclusion_rejections_are_public_for_linkedin_offers() -> None:
+    offer = make_offer(title="Java dev")
+
+    assert [r.reason for r in exclusion_rejections(offer, CRITERIA)] == [
+        RejectionReason.TITLE_WORD
     ]
 
 

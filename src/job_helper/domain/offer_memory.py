@@ -72,7 +72,7 @@ def memory_changes(
 def similar_offers(
     offer: Offer, found: Sequence[SimilarOffer]
 ) -> tuple[SimilarOffer, ...]:
-    """Las parecidas que llegan al modelo: sin la propia oferta y como mucho tres."""
+    """Las parecidas que se muestran: sin la propia oferta y como mucho tres."""
     others = tuple(
         item for item in found if not same_text(item.offer_id, offer.offer_id)
     )

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from job_helper.domain.criteria import Criteria
+from job_helper.domain.languages import unaccepted_language
 from job_helper.domain.modality import Modality
 from job_helper.domain.offer import Offer, same_identity
 from job_helper.domain.text_match import contains_term, same_text
@@ -23,15 +24,17 @@ class RejectionReason(StrEnum):
     DUPLICATE = "duplicate"
     APPLIED = "applied"
     NOT_INTERESTED = "not_interested"
-    SENIORITY = "seniority"
-    MODALITY = "modality"
-    HYBRID_LOCATION = "hybrid_location"
-    SALARY = "salary"
     TITLE_WORD = "title_word"
     DESCRIPTION_WORD = "description_word"
+    TECHNOLOGY = "technology"
+    SENIORITY = "seniority"
+    COMPANY = "company"
     SECTOR = "sector"
     CONTRACT_TYPE = "contract_type"
     LANGUAGE = "language"
+    MODALITY = "modality"
+    OUTSIDE_LOCATION = "outside_location"
+    SALARY = "salary"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -84,7 +87,7 @@ def offer_rejections(
     return (
         *_duplicate_rejections(offer, previous),
         *_mark_rejections(mark),
-        *_exclusion_rejections(offer, criteria),
+        *exclusion_rejections(offer, criteria),
     )
 
 
@@ -106,16 +109,15 @@ def _mark_rejections(mark: OfferMark | None) -> tuple[Rejection, ...]:
     return (Rejection(reason=RejectionReason(mark.value)),)
 
 
-def _exclusion_rejections(offer: Offer, criteria: Criteria) -> tuple[Rejection, ...]:
-    """Un dato que la oferta no publica no la excluye."""
+def exclusion_rejections(offer: Offer, criteria: Criteria) -> tuple[Rejection, ...]:
+    """Motivos de descarte por los criterios, en el orden de venturars/job-helper.
+
+    Un dato que la oferta no publica no la excluye, salvo el lugar de un puesto
+    híbrido o presencial, como en venturars: sin lugar no se puede saber si
+    está en uno de los preferidos.
+    """
     exclusions = criteria.exclusions
     return (
-        *_term_rejections(
-            RejectionReason.SENIORITY, offer.seniority, exclusions.seniority
-        ),
-        *_modality_rejections(offer, criteria),
-        *_hybrid_location_rejections(offer, criteria),
-        *_salary_rejections(offer, criteria),
         *_term_rejections(
             RejectionReason.TITLE_WORD, offer.title, exclusions.title_words
         ),
@@ -124,6 +126,11 @@ def _exclusion_rejections(offer: Offer, criteria: Criteria) -> tuple[Rejection, 
             offer.description,
             exclusions.description_words,
         ),
+        *_technology_rejections(offer, exclusions.technologies),
+        *_term_rejections(
+            RejectionReason.SENIORITY, offer.seniority, exclusions.seniority
+        ),
+        *_term_rejections(RejectionReason.COMPANY, offer.company, exclusions.companies),
         *_term_rejections(RejectionReason.SECTOR, offer.sector, exclusions.sectors),
         *_term_rejections(
             RejectionReason.CONTRACT_TYPE,
@@ -131,6 +138,9 @@ def _exclusion_rejections(offer: Offer, criteria: Criteria) -> tuple[Rejection, 
             exclusions.contract_types,
         ),
         *_language_rejections(offer, criteria),
+        *_modality_rejections(offer, criteria),
+        *_outside_location_rejections(offer, criteria),
+        *_salary_rejections(offer, criteria),
     )
 
 
@@ -146,26 +156,34 @@ def _term_rejections(
     )
 
 
+def _technology_rejections(
+    offer: Offer, technologies: tuple[str, ...]
+) -> tuple[Rejection, ...]:
+    return tuple(
+        Rejection(reason=RejectionReason.TECHNOLOGY, detail=term)
+        for term in technologies
+        if contains_term(offer.title, term) or contains_term(offer.description, term)
+    )
+
+
 def _modality_rejections(offer: Offer, criteria: Criteria) -> tuple[Rejection, ...]:
     if offer.modality is None or offer.modality not in criteria.exclusions.modalities:
         return ()
     return (Rejection(reason=RejectionReason.MODALITY, detail=offer.modality.value),)
 
 
-def _hybrid_location_rejections(
+def _outside_location_rejections(
     offer: Offer, criteria: Criteria
 ) -> tuple[Rejection, ...]:
-    if (
-        not criteria.exclusions.hybrid_outside_preferred_locations
-        or offer.modality is not Modality.HYBRID
-        or offer.location is None
-        or any(
-            contains_term(offer.location, city)
-            for city in criteria.preferences.hybrid_locations
-        )
+    if not criteria.exclusions.outside_preferred_locations or offer.modality not in (
+        Modality.HYBRID,
+        Modality.ONSITE,
     ):
         return ()
-    return (Rejection(reason=RejectionReason.HYBRID_LOCATION),)
+    location = offer.location or ""
+    if any(contains_term(location, place) for place in criteria.preferences.locations):
+        return ()
+    return (Rejection(reason=RejectionReason.OUTSIDE_LOCATION),)
 
 
 def _salary_rejections(offer: Offer, criteria: Criteria) -> tuple[Rejection, ...]:
@@ -179,10 +197,19 @@ def _salary_rejections(offer: Offer, criteria: Criteria) -> tuple[Rejection, ...
 
 
 def _language_rejections(offer: Offer, criteria: Criteria) -> tuple[Rejection, ...]:
-    return tuple(
+    """Un idioma nombrado en el texto que no se acepta, y los requeridos del fichero."""
+    accepted = criteria.accepted_languages
+    rejections: list[Rejection] = []
+    for text in (offer.title, offer.description):
+        language = unaccepted_language(text, accepted)
+        if language is not None:
+            rejections.append(
+                Rejection(reason=RejectionReason.LANGUAGE, detail=language)
+            )
+            break
+    rejections.extend(
         Rejection(reason=RejectionReason.LANGUAGE, detail=language)
         for language in offer.required_languages
-        if not any(
-            same_text(language, accepted) for accepted in criteria.accepted_languages
-        )
+        if not any(same_text(language, wanted) for wanted in accepted)
     )
+    return tuple(rejections)

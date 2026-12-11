@@ -3,72 +3,22 @@
 from dataclasses import FrozenInstanceError, fields, replace
 
 import pytest
+from support import CRITERIA, LIMITS, RUBRIC, SALARY, SEARCH
 
 from job_helper.domain import (
-    Criteria,
+    HARD_MAX_OFFERS_OPENED,
+    HARD_MAX_OFFERS_OPENED_PER_DAY,
+    HARD_MAX_SEARCHES,
+    CompanySizeRange,
     DomainError,
-    Exclusions,
     Limits,
     Modality,
-    ModelGuidance,
-    Preferences,
     Rubric,
     RubricAspect,
     SalaryPreference,
-    ScoringRules,
     Search,
     SearchQuery,
-)
-
-SEARCH = Search(
-    roles=("rol a", "rol b"),
-    locations=("lugar a",),
-    modality=Modality.REMOTE,
-    posted_within="r86400",
-)
-LIMITS = Limits(
-    max_searches=3, max_offers_opened=30, max_offers_opened_per_day=60, fit_threshold=70
-)
-SALARY = SalaryPreference(minimum=1000, desired=(2000, 3000))
-RUBRIC = Rubric(
-    role_fit=30,
-    stack_fit=20,
-    seniority=15,
-    modality_and_location=10,
-    salary=10,
-    company_and_sector=15,
-)
-# CB-07: las listas de preferences y exclusions pueden estar vacías.
-PREFERENCES = Preferences(
-    levels=(),
-    modalities=(),
-    hybrid_locations=(),
-    salary=SALARY,
-    company_types=(),
-    prefers_own_product=True,
-    sectors=(),
-    contract_preferred="indefinido",
-    contract_accepted=(),
-)
-EXCLUSIONS = Exclusions(
-    seniority=(),
-    modalities=(),
-    hybrid_outside_preferred_locations=True,
-    salary_below_minimum=True,
-    title_words=(),
-    description_words=(),
-    sectors=(),
-    contract_types=(),
-)
-CRITERIA = Criteria(
-    searches=(SEARCH,),
-    limits=LIMITS,
-    preferences=PREFERENCES,
-    exclusions=EXCLUSIONS,
-    accepted_languages=("es",),
-    model_guidance=ModelGuidance(penalize=()),
-    rubric=RUBRIC,
-    rules=ScoringRules(missing_data_does_not_penalize=True),
+    Seniority,
 )
 
 
@@ -81,20 +31,16 @@ def _assert_rule(part: object, changes: dict, code: str, field: str | None) -> N
     assert raised.value.field == field
 
 
-def test_valid_criteria_count_planned_searches() -> None:
+def test_each_location_is_one_search() -> None:
+    # Varias ubicaciones se expanden: 1 + 2 = 3 búsquedas.
     second = replace(SEARCH, roles=("rol c",), locations=("lugar a", "lugar b"))
 
-    criteria = replace(
-        CRITERIA,
-        searches=(SEARCH, second),
-        limits=replace(LIMITS, max_searches=4),
-    )
+    criteria = replace(CRITERIA, searches=(SEARCH, second))
 
-    # 2 roles x 1 lugar + 1 rol x 2 lugares, justo en el máximo.
-    assert criteria.planned_searches() == 4
+    assert criteria.planned_searches() == 3
 
 
-def test_search_queries_pair_roles_and_locations_in_order() -> None:
+def test_search_queries_join_roles_per_location_in_order() -> None:
     first = replace(SEARCH, roles=("rol a", "rol b"), locations=("lugar a", "lugar b"))
     second = Search(
         roles=("rol c",),
@@ -102,36 +48,49 @@ def test_search_queries_pair_roles_and_locations_in_order() -> None:
         modality=Modality.HYBRID,
         posted_within="r3600",
     )
-    criteria = replace(
-        CRITERIA,
-        searches=(first, second),
-        limits=replace(LIMITS, max_searches=5),
-    )
+    criteria = replace(CRITERIA, searches=(first, second))
 
     queries = criteria.search_queries()
 
-    assert isinstance(queries, tuple)
-    assert [(query.role, query.location) for query in queries] == [
-        ("rol a", "lugar a"),
-        ("rol a", "lugar b"),
-        ("rol b", "lugar a"),
-        ("rol b", "lugar b"),
-        ("rol c", "lugar c"),
+    assert [(query.roles, query.location) for query in queries] == [
+        (("rol a", "rol b"), "lugar a"),
+        (("rol a", "rol b"), "lugar b"),
+        (("rol c",), "lugar c"),
     ]
     assert queries[-1] == SearchQuery(
-        role="rol c",
+        roles=("rol c",),
         location="lugar c",
         modality=Modality.HYBRID,
         posted_within="r3600",
     )
-    assert {(query.modality, query.posted_within) for query in queries[:4]} == {
-        (Modality.REMOTE, "r86400")
-    }
     assert len(queries) == criteria.planned_searches()
 
 
+@pytest.mark.parametrize(
+    ("modality", "keywords"),
+    [
+        (Modality.REMOTE, "rol a OR rol b remote"),
+        (Modality.HYBRID, "rol a OR rol b hybrid"),
+        (Modality.ONSITE, "rol a OR rol b on-site"),
+    ],
+)
+def test_query_keywords_join_roles_with_or_and_modality(
+    modality: Modality, keywords: str
+) -> None:
+    query = SearchQuery(
+        roles=("rol a", "rol b"), location="x", modality=modality, posted_within="r1"
+    )
+
+    assert query.keywords == keywords
+
+
+def test_expanded_searches_cannot_exceed_the_budget() -> None:
+    four = replace(SEARCH, locations=("a", "b", "c", "d"))
+
+    _assert_rule(CRITERIA, {"searches": (four,)}, "criteria.budget", "searches")
+
+
 def test_daily_limit_is_not_compared_with_run_limit() -> None:
-    # CB-10: cualquiera de los dos puede ser el mayor.
     for per_run, per_day in ((30, 1), (1, 30)):
         replace(LIMITS, max_offers_opened=per_run, max_offers_opened_per_day=per_day)
 
@@ -161,6 +120,25 @@ def test_limit_out_of_range(field: str, value: int) -> None:
     _assert_rule(LIMITS, {field: value}, "criteria.invalid", field)
 
 
+@pytest.mark.parametrize(
+    ("field", "cap"),
+    [
+        ("max_searches", HARD_MAX_SEARCHES),
+        ("max_offers_opened", HARD_MAX_OFFERS_OPENED),
+        ("max_offers_opened_per_day", HARD_MAX_OFFERS_OPENED_PER_DAY),
+    ],
+)
+def test_limits_cannot_pass_the_hard_caps(field: str, cap: int) -> None:
+    replace(LIMITS, **{field: cap})
+
+    _assert_rule(LIMITS, {field: cap + 1}, "criteria.limit_exceeded", field)
+
+
+def test_hard_caps_are_3_30_and_60() -> None:
+    assert (HARD_MAX_SEARCHES, HARD_MAX_OFFERS_OPENED) == (3, 30)
+    assert HARD_MAX_OFFERS_OPENED_PER_DAY == 60
+
+
 @pytest.mark.parametrize("threshold", [0, 100])
 def test_limits_accept_their_boundaries(threshold: int) -> None:
     Limits(
@@ -173,60 +151,62 @@ def test_limits_accept_their_boundaries(threshold: int) -> None:
 
 @pytest.mark.parametrize(
     ("changes", "field"),
-    [
-        ({"minimum": -1}, "minimum"),
-        ({"desired": (-1, 3000)}, "desired"),
-        ({"desired": (2000, -1)}, "desired"),
-    ],
+    [({"minimum": -1}, "minimum"), ({"desired": -1}, "desired")],
 )
 def test_salary_cannot_be_negative(changes: dict, field: str) -> None:
     _assert_rule(SALARY, changes, "criteria.invalid", field)
 
 
-def test_salary_range_must_be_ordered() -> None:
-    _assert_rule(SALARY, {"desired": (3000, 2000)}, "criteria.order", "desired")
+def test_salary_minimum_cannot_pass_the_desired() -> None:
+    _assert_rule(SALARY, {"minimum": 50000}, "criteria.order", "minimum")
 
 
-def test_salary_accepts_zero_and_equal_range() -> None:
-    SalaryPreference(minimum=0, desired=(0, 0))
+def test_salary_accepts_equal_minimum_and_desired() -> None:
+    SalaryPreference(minimum=0, desired=0)
+
+
+def test_company_size_range_must_be_ordered() -> None:
+    with pytest.raises(DomainError) as raised:
+        CompanySizeRange(minimum=50, maximum=10)
+
+    assert (raised.value.code, raised.value.field) == ("criteria.order", "minimum")
 
 
 def test_rubric_weight_cannot_be_negative() -> None:
-    # La suma sigue en 100: el fallo es solo el peso negativo.
     _assert_rule(
         RUBRIC,
-        {"role_fit": -5, "stack_fit": 55},
+        {"stack_fit": -5, "seniority": 50},
         "criteria.invalid",
-        "role_fit",
+        "stack_fit",
     )
 
 
-@pytest.mark.parametrize("role_fit", [29, 31])
-def test_rubric_must_sum_100(role_fit: int) -> None:
-    _assert_rule(RUBRIC, {"role_fit": role_fit}, "criteria.total", None)
+@pytest.mark.parametrize("stack_fit", [29, 31])
+def test_rubric_must_sum_100(stack_fit: int) -> None:
+    _assert_rule(RUBRIC, {"stack_fit": stack_fit}, "criteria.total", None)
 
 
 def test_rubric_aspects_match_rubric_fields() -> None:
     names = [field.name for field in fields(Rubric)]
 
     assert [aspect.value for aspect in RubricAspect] == names
+    assert names == [
+        "stack_fit",
+        "seniority",
+        "modality_and_location",
+        "salary",
+        "company_trust",
+        "company_size",
+    ]
     for aspect in RubricAspect:
         assert RUBRIC.weight(aspect) == getattr(RUBRIC, aspect.value)
 
 
-def test_planned_searches_cannot_exceed_the_budget() -> None:
-    _assert_rule(
-        CRITERIA,
-        {"limits": replace(LIMITS, max_searches=1)},
-        "criteria.budget",
-        "searches",
-    )
-
-
 def test_criteria_are_immutable() -> None:
     with pytest.raises(FrozenInstanceError):
-        CRITERIA.searches = ()
+        CRITERIA.searches = ()  # type: ignore[misc]
 
 
-def test_modality_vocabulary_is_closed() -> None:
+def test_closed_vocabularies() -> None:
     assert {modality.value for modality in Modality} == {"remote", "hybrid", "onsite"}
+    assert [level.value for level in Seniority] == ["junior", "mid", "senior"]
