@@ -52,6 +52,8 @@ from job_helper.infrastructure.browser.linkedin_selectors import (
     LOCATION_ATTEMPTS,
     LOCATION_INPUT,
     LOCATION_OPTION,
+    LOCATION_POPUP,
+    LOCATION_POPUP_OPTION,
     LOCATION_SEPARATOR,
     LOCATION_TRIGGER,
     MODALITY_WORDS,
@@ -160,12 +162,16 @@ class _ChromeOfferReader:
     def _choose_location(self, location: str) -> None:
         self._page.locator(LOCATION_TRIGGER).first.click(timeout=SEARCH_WAIT_MS)
         observe_linkedin_risk(self._page)
-        self._page.locator(LOCATION_INPUT).first.fill(location, timeout=SEARCH_WAIT_MS)
+        editor = self._page.locator(LOCATION_INPUT).first
+        editor.fill(location, timeout=SEARCH_WAIT_MS)
         expected = normalize(location)
+        suggestions = self._page.locator(LOCATION_OPTION).or_(
+            editor.locator(LOCATION_POPUP).locator(LOCATION_POPUP_OPTION)
+        )
         for _ in range(LOCATION_ATTEMPTS):
             self._pause(0.5)
             observe_linkedin_risk(self._page)
-            for option in self._page.locator(LOCATION_OPTION).all():
+            for option in suggestions.all():
                 if normalize(option.inner_text(timeout=SEARCH_WAIT_MS)).startswith(
                     expected
                 ):

@@ -3,6 +3,7 @@
 import asyncio
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from threading import get_ident
 from typing import Self
@@ -32,6 +33,8 @@ from job_helper.infrastructure.browser.linkedin_selectors import (
     FILTER_PANEL,
     LOCATION_INPUT,
     LOCATION_OPTION,
+    LOCATION_POPUP,
+    LOCATION_POPUP_OPTION,
     LOCATION_TRIGGER,
     MODALITY_WORDS,
     OFFER_CONTAINER,
@@ -73,6 +76,11 @@ class Locator:
     @property
     def first(self) -> "Node":
         return self.nth(0)
+
+    def locator(self, selector: str) -> "Locator":
+        return Locator(
+            *(node for item in self.items for node in item.locator(selector).all())
+        )
 
     def get_by_role(self, role: str, *, name: re.Pattern) -> "Locator":
         nodes = [
@@ -459,6 +467,29 @@ def test_captcha_selector_in_detail_stops_before_reading(tmp_path: Path) -> None
 
     assert raised.value.field == "captcha"
     assert page.events == [f"goto {DETAIL_URL}"]
+
+
+def test_location_finds_visible_suggestions_without_geo_id(tmp_path: Path) -> None:
+    page = Page()
+    page.children[LOCATION_OPTION] = Locator()
+    popup = Node()
+    editor = page.children[LOCATION_INPUT].first
+    editor.children[LOCATION_POPUP] = Locator(popup)
+    popup.children[LOCATION_POPUP_OPTION] = Locator(
+        page.control("clear", ""),
+        page.control("eu", "European Union"),
+        page.control("eea", "European Economic Area"),
+        page.control("emea", "EMEA"),
+        page.control("single market", "European Single Market"),
+    )
+
+    with board_for(page, tmp_path).open_reading() as reader:
+        assert reader.search(replace(QUERY, location="Europe"))
+
+    assert "typeahead fill Europe" in page.events
+    assert "eu click" in page.events
+    assert "eea click" not in page.events
+    assert "clear click" not in page.events
 
 
 def test_location_must_match_a_suggestion(tmp_path: Path) -> None:

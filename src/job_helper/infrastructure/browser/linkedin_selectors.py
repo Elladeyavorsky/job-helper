@@ -28,6 +28,13 @@ LOCATION_TRIGGER = (
 )
 LOCATION_INPUT = '[componentkey="LocationTypeahead_TextEditor"][role="textbox"]:visible'
 LOCATION_OPTION = 'a[href*="geoId="]:visible, [role="option"]:visible'
+# Algunas vistas muestran las sugerencias como enlaces o botones del desplegable.
+LOCATION_POPUP = (
+    "xpath=ancestor::*[self::div or self::section or self::aside]"
+    '[@role="dialog" or @popover or .//*['
+    'normalize-space(text())="Location" or normalize-space(text())="Ubicación"]][1]'
+)
+LOCATION_POPUP_OPTION = 'a:visible, button:visible, [role="button"]:visible, li:visible, [tabindex="0"]:visible'
 ALL_FILTERS = 'button[componentkey="SearchResults_AllFiltersButton"]:visible'
 FILTER_PANEL = 'aside, [role="dialog"]'
 SHOW_RESULTS = re.compile(r"^(Mostrar resultados|Show results)$", re.IGNORECASE)
