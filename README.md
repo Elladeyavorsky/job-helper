@@ -69,6 +69,14 @@ Ejecutar el notebook entero también abre Chrome. Para trabajar solo con fichero
 uv run jupyter nbconvert --clear-output --inplace notebooks/select_and_score_offers.ipynb
 ```
 
+## Preparar candidaturas
+
+Ejecuta **Preparar candidaturas** después de la selección que quieras usar. La celda genera un CV y una carta de motivación en Word para cada oferta de la shortlist. Usa el detalle guardado en SQLite. Los archivos se descargan desde el notebook y quedan en `output/candidaturas/`.
+
+El CV base es `data/cv-base.md`. Usa un título de nivel 1 con tu nombre, líneas de contacto y secciones con párrafos y viñetas. El CV adaptado usa una columna y encabezados de Word. Prioriza las viñetas pertinentes dentro de cada bloque conservando sus datos y texto. El notebook muestra aparte las palabras clave de la oferta respaldadas literalmente por el CV y las que merecen revisión. Esa revisión mide coincidencias de texto, mientras que la evaluación del ATS depende del sistema de la empresa.
+
+La carta se redacta con un modelo de Ollama en el equipo, en inglés, español o francés según la oferta. Para esta celda hace falta Ollama escuchando en `127.0.0.1:11434` y un modelo local. Usa `llama3.2` por defecto. Puedes elegir otro modelo local instalado con `OLLAMA_APPLICATION_MODEL`. Lee ambos borradores antes de usarlos para aplicar.
+
 ## Marcar ofertas
 
 La última celda define `mark_offer(offer_id, mark)` y `unmark_offer(offer_id)`. Añade una celda con el identificador que aparece junto a la oferta y ejecuta una llamada.
