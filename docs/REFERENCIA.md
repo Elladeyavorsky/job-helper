@@ -16,7 +16,7 @@
 
 `profile.md` conserva las nueve secciones de nivel 2 de `profile.example.md`. Los títulos coinciden con la plantilla y las secciones tienen contenido. Dentro de «Stack» van «Dominado» y «En aprendizaje», sin texto fuera de esas subsecciones.
 
-Para puntuar se quitan las viñetas Markdown del stack y se separan los términos por comas, saltos de línea o « y ». Se convierten a minúsculas, se quitan los puntos y puntos y coma finales y se ignoran los términos vacíos. Los repetidos se conservan, incluso entre las dos listas, como en venturars. Si ambas listas quedan vacías, `stack_fit` vale 0.
+Para leer el stack se quitan las viñetas Markdown y se separan los términos por comas, saltos de línea o « y ». Se convierten a minúsculas, se quita la puntuación final y se ignoran los términos vacíos. En la puntuación se agrupan los nombres equivalentes y, si un término está en ambas listas, se toma como dominado.
 
 ### Formato de criteria.yaml
 
@@ -104,14 +104,16 @@ En una tarjeta de LinkedIn se evalúan título, empresa y tecnología en el tít
 
 | Aspecto | Regla |
 | --- | --- |
-| `stack_fit` | Se busca cada término del stack en título y descripción. «Dominado» pesa 1 y «En aprendizaje» 7/10. Se calcula el porcentaje del peso encontrado sobre el total. Sin términos, 0. |
+| `stack_fit` | Se calcula el porcentaje de las tecnologías detectadas en los requisitos que cubre el perfil. Una dominada cuenta como 1 y una en aprendizaje como 7/10. Si el anuncio da alternativas, se usa la que tenga más crédito. Sin tecnologías identificadas, el aspecto vale 0. |
 | `seniority` | Se usa el campo de seniority cuando está presente y el título cuando falta. Se reconocen `junior`/`jr`, `mid` y `senior`/`sr`. Coincidir con el nivel deseado da 100, detectar solo otros niveles da 0 y la ausencia de nivel reconocido da 50. |
-| `modality_and_location` | Media de la modalidad (remoto 100, híbrido 50, presencial 0, desconocida 50) y la ubicación (100 si contiene un lugar preferido, 0 si no coincide o falta). |
+| `modality_and_location` | Media de la modalidad (remoto 100, híbrido 50, presencial 0, desconocida 50) y la ubicación (100 si coincide, 0 si falta o queda fuera). Las ofertas remotas también coinciden con los lugares de `preferences.remote_locations`, una lista opcional que admite `Europe`. |
 | `salary` | Usa `salary_max` si existe y `salary_min` si falta el máximo. Por debajo de `minimum` da 0 y a partir de `desired` da 100. Entre ambos interpola linealmente. Si falta el salario, vale 100 con `missing_salary_does_not_penalize: true` y 0 con `false`. |
 | `company_trust` | Porcentaje de señales configuradas y presentes. Sin señales configuradas, 0. Son positivas `verified_page`, `employee_count`, `company_age`, `recruitment_agency_or_consultancy` y `repost`. |
 | `company_size` | 100 si el intervalo publicado cabe por completo en alguno de los rangos preferidos, con extremos incluidos. 0 si falta o queda fuera. |
 
 La shortlist incluye hasta cinco ofertas con `total ≥ fit_threshold`. El orden es descendente y los empates conservan el orden de entrada. Las demás puntuadas quedan con `below_threshold` o `best_limit`. La memoria solo aporta contexto a la shortlist. En LinkedIn, un salario o un tamaño ausente puede limitar cuántas ofertas alcanzan el umbral.
+
+La detección de tecnologías usa un vocabulario local de nombres y alias junto con los términos del perfil. Usa la sección de requisitos cuando reconoce su encabezado y corta en los encabezados de requisitos deseables o beneficios que reconoce. Si no encuentra una sección de requisitos, usa el título y el cuerpo del anuncio. El desglose identifica qué términos detectó. Las herramientas fuera del vocabulario pueden quedar sin detectar.
 
 `build_score_offers` puntúa el fichero y devuelve las mejores. `build_select_and_score_offers` aplica también exclusiones, duplicados y marcas, y guarda las ofertas locales revisadas. El fichero local se vuelve a puntuar en cada ejecución para las ofertas elegibles, incluso con una fila `legacy` de la misma identidad.
 

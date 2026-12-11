@@ -57,6 +57,7 @@ SeniorityName = Annotated[Seniority, Field(strict=False)]
 
 class PreferencesSchema(_Section):
     locations: list[Text]
+    remote_locations: list[Text] = Field(default_factory=list)
     desired_seniority: SeniorityName
     salary: SalaryPreferenceSchema
     company_size: list[CompanySizeRangeSchema]

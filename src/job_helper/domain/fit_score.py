@@ -1,8 +1,7 @@
 """Puntuación determinista del encaje de una oferta, sin modelos ni azar.
 
-Las reglas son las de `fit_score.py` de venturars/job-helper: seis
-subpuntuaciones de 0 a 100 redondeadas con la mitad hacia arriba y un total
-ponderado con fracciones exactas, sin coma flotante. Cada subpuntuación lleva
+Las seis subpuntuaciones de 0 a 100 se redondean con la mitad hacia arriba.
+El total se pondera con fracciones exactas. Cada subpuntuación lleva
 un motivo corto que sale de los mismos datos: las mismas entradas dan la misma
 nota y el mismo texto.
 """
@@ -15,14 +14,14 @@ from job_helper.domain.modality import Modality
 from job_helper.domain.offer import Offer
 from job_helper.domain.offer_scoring import AspectScore, ScoredOffer
 from job_helper.domain.profile_terms import ProfileTerms
+from job_helper.domain.remote_location import matches_remote_location
 from job_helper.domain.seniority import Seniority
+from job_helper.domain.technology_fit import technology_fit
 from job_helper.domain.text_match import contains_term
 
 FULL = 100
 UNKNOWN_SCORE = 50
 _HALF = Fraction(1, 2)
-_DOMINATED_WEIGHT = Fraction(1)
-_LEARNING_WEIGHT = Fraction(7, 10)
 
 # Modalidad desconocida (`None`) vale lo mismo que en venturars: 50.
 _MODALITY_SCORES = {
@@ -75,16 +74,8 @@ def weighted_total(aspects: tuple[AspectScore, ...], criteria: Criteria) -> int:
 
 
 def _stack_fit(offer: Offer, terms: ProfileTerms) -> tuple[int, str]:
-    text = f"{offer.title}\n{offer.description}"
-    weighted = [(term, _DOMINATED_WEIGHT) for term in terms.dominated] + [
-        (term, _LEARNING_WEIGHT) for term in terms.learning
-    ]
-    total = sum((weight for _, weight in weighted), Fraction(0))
-    if total == 0:
-        return 0, "el perfil no tiene tecnologías en Dominado ni en En aprendizaje"
-    found = [(term, weight) for term, weight in weighted if contains_term(text, term)]
-    score = round_half_up(FULL * sum((w for _, w in found), Fraction(0)) / total)
-    return score, f"{len(found)} de {len(weighted)} tecnologías del perfil"
+    coverage, reason = technology_fit(offer, terms)
+    return round_half_up(FULL * coverage), reason
 
 
 def _seniority(offer: Offer, desired: Seniority) -> tuple[int, str]:
@@ -104,14 +95,19 @@ def _seniority(offer: Offer, desired: Seniority) -> tuple[int, str]:
 
 def _modality_and_location(offer: Offer, preferences: Preferences) -> tuple[int, str]:
     modality_half = _MODALITY_SCORES[offer.modality]
-    in_place = offer.location is not None and any(
-        contains_term(offer.location, place) for place in preferences.locations
+    location = offer.location or ""
+    in_place = any(contains_term(location, place) for place in preferences.locations)
+    in_remote_place = offer.modality is Modality.REMOTE and any(
+        matches_remote_location(location, place)
+        for place in preferences.remote_locations
     )
-    location_half = FULL if in_place else 0
+    location_half = FULL if in_place or in_remote_place else 0
     if offer.location is None:
         place = "lugar no publicado"
     elif in_place:
         place = "en un lugar preferido"
+    elif in_remote_place:
+        place = "en una zona remota preferida"
     else:
         place = "fuera de los lugares preferidos"
     score = round_half_up(Fraction(modality_half + location_half, 2))

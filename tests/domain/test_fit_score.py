@@ -1,8 +1,4 @@
-"""Puntuación determinista: tabla de paridad con las reglas de venturars/job-helper.
-
-Las cifras esperadas salen de las fórmulas con aritmética exacta; los casos
-de stack, salario, empresa y redondeo son los mismos que en venturars.
-"""
+"""Puntuación determinista de las ofertas con aritmética exacta."""
 
 from dataclasses import replace
 
@@ -21,7 +17,6 @@ from job_helper.domain import (
     score_offer,
 )
 
-# Pesos: python 1, sql 1, go 0,7; total 2,7.
 TERMS = ProfileTerms(dominated=("python", "sql"), learning=("go",))
 
 
@@ -36,12 +31,16 @@ def _score(aspect: RubricAspect, offer=None, terms=TERMS, criteria=CRITERIA) -> 
 @pytest.mark.parametrize(
     ("description", "expected"),
     [
-        ("Python y Go", 63),  # 1,7 / 2,7 = 62,96
-        ("Go", 26),  # 0,7 / 2,7 = 25,93
-        ("Python SQL", 74),  # 2 / 2,7 = 74,07
+        ("Python y Go", 85),
+        ("Go", 70),
+        ("Python SQL", 100),
         ("Java", 0),
-        ("Python, SQL y Go", 100),
-        ("PYTHON con sql", 74),
+        ("Python, SQL y Go", 90),
+        ("PYTHON con sql", 100),
+        ("Python, Java y Go", 57),
+        ("Python o Java", 100),
+        ("Python o Java. Python y Docker.", 50),
+        ("Build services in Python. Help us define requirements.", 100),
     ],
 )
 def test_stack_fit_weights_dominated_and_learning_terms(
@@ -55,7 +54,7 @@ def test_stack_fit_weights_dominated_and_learning_terms(
 def test_stack_fit_reads_the_title_too() -> None:
     offer = make_offer(title="Backend Go", description="nada")
 
-    assert _score(RubricAspect.STACK_FIT, offer) == 26
+    assert _score(RubricAspect.STACK_FIT, offer) == 70
 
 
 def test_stack_fit_without_terms_is_zero() -> None:
@@ -75,11 +74,42 @@ def test_stack_fit_matches_whole_words_without_accents() -> None:
     )
 
 
-def test_repeated_terms_count_twice_as_in_venturars() -> None:
-    # python 1 + python 1 + go 0,7 = 2,7; encontrado python dos veces: 2 / 2,7.
-    terms = ProfileTerms(dominated=("python", "python"), learning=("go",))
+def test_repeated_terms_and_aliases_count_once() -> None:
+    terms = ProfileTerms(
+        dominated=("JS", "JavaScript"), learning=("javascript", "Java")
+    )
+    offer = make_offer(description="JavaScript, JS, Python.")
 
-    assert _score(RubricAspect.STACK_FIT, make_offer(description="Python"), terms) == 74
+    assert _score(RubricAspect.STACK_FIT, offer, terms) == 50
+
+
+def test_stack_uses_required_section_and_ignores_optional_tools() -> None:
+    offer = make_offer(
+        title="Automation Engineer",
+        description=(
+            "Our previous projects used Java. Requirements:\n"
+            "Hands-on experience with n8n, REST API and Power Automate.\n"
+            "Nice to have: Kubernetes and Terraform."
+        ),
+    )
+    terms = ProfileTerms(dominated=("n8n", "integración de APIs REST"), learning=())
+    score = fit_aspects(offer, terms, CRITERIA)[0]
+
+    assert score.score == 67
+    assert score.reason == (
+        "Dominadas (n8n, REST APIs). Sin coincidencia en el perfil (Power Automate)"
+    )
+
+
+def test_stack_reads_requirements_in_flattened_spanish_description() -> None:
+    offer = make_offer(
+        description=(
+            "Nuestros proyectos usan TypeScript. ¿Qué buscamos? Python y SQL. "
+            "Requisitos valorables Docker."
+        ),
+    )
+
+    assert _score(RubricAspect.STACK_FIT, offer) == 100
 
 
 # --- seniority ---------------------------------------------------------------
@@ -139,6 +169,41 @@ def test_modality_and_location(
     offer = make_offer(modality=modality, location=location)
 
     assert _score(RubricAspect.MODALITY_AND_LOCATION, offer) == expected
+
+
+@pytest.mark.parametrize(
+    ("modality", "location", "expected"),
+    [
+        (Modality.REMOTE, "Barcelona, Catalonia, Spain", 100),
+        (Modality.REMOTE, "Madrid, España", 100),
+        (Modality.REMOTE, "European Union", 100),
+        (Modality.REMOTE, "Germany (Remote)", 100),
+        (Modality.REMOTE, "Paris", 100),
+        (Modality.REMOTE, "Paris, Texas, United States", 50),
+        (Modality.REMOTE, "EMEA", 50),
+        (Modality.REMOTE, None, 50),
+        (Modality.HYBRID, "Spain", 25),
+        (None, "France", 25),
+    ],
+)
+def test_europe_is_preferred_only_for_remote_offers(
+    modality: Modality | None, location: str | None, expected: int
+) -> None:
+    criteria = make_criteria(
+        **{
+            "preferences.locations": ("Barcelona",),
+            "preferences.remote_locations": ("Europe",),
+        }
+    )
+
+    assert (
+        _score(
+            RubricAspect.MODALITY_AND_LOCATION,
+            make_offer(modality=modality, location=location),
+            criteria=criteria,
+        )
+        == expected
+    )
 
 
 # --- salary --------------------------------------------------------------------
@@ -252,7 +317,6 @@ def test_company_size_without_ranges_is_zero() -> None:
 
 
 def test_total_is_rounded_weighted_sum() -> None:
-    # stack 63, seniority 100, modalidad 100, salario 100, confianza 20, tamaño 100.
     offer = make_offer(
         description="Python y Go",
         seniority="Mid",
@@ -262,9 +326,9 @@ def test_total_is_rounded_weighted_sum() -> None:
 
     scored = score_offer(offer, TERMS, CRITERIA)
 
-    assert [item.score for item in scored.aspects] == [63, 100, 100, 100, 20, 100]
-    # (63·30 + 100·15 + 100·15 + 100·15 + 20·15 + 100·10) / 100 = 76,9 → 77
-    assert scored.total == 77
+    assert [item.score for item in scored.aspects] == [85, 100, 100, 100, 20, 100]
+    # (85·30 + 100·15 + 100·15 + 100·15 + 20·15 + 100·10) / 100 = 83,5 → 84
+    assert scored.total == 84
     assert isinstance(scored.total, int)
 
 
@@ -279,16 +343,16 @@ def test_total_rounds_half_up() -> None:
         company_size=0,
     )
     criteria = make_criteria(rubric=rubric)
-    # stack 26 (Go) y seniority 50 → 38 exacto; stack 63 y seniority 50 → 56,5 → 57.
+    # stack 70 y seniority 50 → 60 exacto; stack 85 y seniority 50 → 67,5 → 68.
     assert (
         score_offer(make_offer(title="x", description="Go"), TERMS, criteria).total
-        == 38
+        == 60
     )
     assert (
         score_offer(
             make_offer(title="x", description="Python y Go"), TERMS, criteria
         ).total
-        == 57
+        == 68
     )
 
 
@@ -318,7 +382,7 @@ def test_score_is_deterministic_with_reasons() -> None:
         (
             {"description": "Python y Go"},
             RubricAspect.STACK_FIT,
-            "2 de 3 tecnologías del perfil",
+            "Dominadas (Python). En aprendizaje (Golang)",
         ),
         ({}, RubricAspect.SALARY, "salario no publicado; no penaliza"),
         (

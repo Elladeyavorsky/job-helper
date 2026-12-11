@@ -569,11 +569,17 @@ def test_detail_extracts_company_signals_and_keeps_current_detail_fields(
 ) -> None:
     page = Page()
     page.detail()
+    page.children[DETAIL_DESCRIPTION_SELECTOR] = Locator(
+        Node("Requisitos\nPuesto  Python y SQL.\n\nSe ofrece trabajo remoto.")
+    )
     with board_for(page, tmp_path).open_reading() as reader:
         offer = reader.open_offer(make_card("123"))
 
     assert offer.title == "Backend Developer"
-    assert offer.description == "Puesto Python y SQL."
+    assert (
+        offer.description
+        == "Requisitos\nPuesto Python y SQL.\n\nSe ofrece trabajo remoto."
+    )
     assert offer.location == "Villaejemplo"
     assert offer.modality is Modality.REMOTE
     assert offer.contract_type == "Jornada completa"

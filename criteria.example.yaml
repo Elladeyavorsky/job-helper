@@ -45,6 +45,8 @@ preferences:
   locations:
     - Villaejemplo
     - Puerto Inventado
+  # Lugares que suman puntos solo en remoto. Ejemplo: ["Europe"].
+  remote_locations: []
   # Un solo nivel de experiencia. Valores admitidos: junior, mid, senior.
   desired_seniority: mid
   # Salario en euros brutos al año.

@@ -266,7 +266,7 @@ class _ChromeOfferReader:
             fail("offer", "invalid", field="offer_id")
         title = _detail_title(self._page)
         company = _text(self._page, DETAIL_COMPANY_SELECTOR)
-        description = _text(self._page, DETAIL_DESCRIPTION_SELECTOR)
+        description = _text(self._page, DETAIL_DESCRIPTION_SELECTOR, keep_lines=True)
         location = _text(self._page, DETAIL_LOCATION_SELECTOR).split(
             LOCATION_SEPARATOR
         )[0]
@@ -397,6 +397,11 @@ def _paragraph_text(paragraphs: Any, position: int) -> str:
     )
 
 
-def _text(root: Any, selector: str) -> str:
+def _text(root: Any, selector: str, *, keep_lines: bool = False) -> str:
     locator = root.locator(selector)
-    return " ".join(locator.first.inner_text().split()) if locator.count() else ""
+    if not locator.count():
+        return ""
+    text = locator.first.inner_text()
+    if keep_lines:
+        return "\n".join(" ".join(line.split()) for line in text.splitlines()).strip()
+    return " ".join(text.split())

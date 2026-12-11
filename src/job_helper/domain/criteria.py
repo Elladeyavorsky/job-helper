@@ -102,6 +102,7 @@ class Preferences:
     salary: SalaryPreference
     company_size: tuple[CompanySizeRange, ...]
     company_trust_signals: tuple[CompanyTrustSignal, ...]
+    remote_locations: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
