@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
+from urllib.parse import quote
 
 from job_helper.application import (
     CheckProfileAndCriteria,
@@ -20,6 +21,7 @@ from job_helper.application import (
     SelectOffers,
     UnmarkOffer,
 )
+from job_helper.domain import fail
 from job_helper.infrastructure.browser import ChromeLinkedInSession, ChromeOfferBoard
 from job_helper.infrastructure.browser.chrome_profile import run_outside_event_loop
 from job_helper.infrastructure.documents.ollama_application_composer import (
@@ -240,3 +242,35 @@ def build_prepare_application_documents(
         composer=OllamaApplicationComposer(model=model),
         writer=WordApplicationDocumentWriter(output_path),
     )
+
+
+@dataclass(frozen=True, kw_only=True)
+class NotebookDownloads:
+    """Directorio de candidaturas servido por la sesión de Jupyter."""
+
+    root: Path
+    base_url: str
+    output_path: Path
+
+    def href(self, path: Path) -> str:
+        relative = path.resolve().relative_to(self.root).as_posix()
+        return f"{self.base_url.rstrip('/')}/files/{quote(relative)}?download=1"
+
+
+def read_notebook_downloads() -> NotebookDownloads:
+    """Localiza el servidor que lanzó este kernel y su directorio raíz."""
+    from jupyter_server.serverapp import list_running_servers
+
+    parent_pid = os.getppid()
+    server = next(
+        (item for item in list_running_servers() if item.get("pid") == parent_pid),
+        None,
+    )
+    root = Path(server["root_dir"]).resolve() if server else REPOSITORY_ROOT
+    base_url = server["base_url"] if server else "/"
+    output = APPLICATIONS_PATH.resolve()
+    if not output.is_relative_to(root):
+        output = (root / "output" / "candidaturas").resolve()
+    if not output.is_relative_to(REPOSITORY_ROOT) or not output.is_relative_to(root):
+        fail("document", "invalid", field="directorio de descargas de Jupyter")
+    return NotebookDownloads(root=root, base_url=base_url, output_path=output)

@@ -676,3 +676,42 @@ def test_builders_do_not_connect_to_memory(
     )
 
     assert not data.exists()
+
+
+@pytest.mark.parametrize(
+    ("root_kind", "file_url"),
+    [
+        ("notebooks", "output/candidaturas/Test%20CV.zip"),
+        ("repo", "output/candidaturas/Test%20CV.zip"),
+        ("parent", "repo/output/candidaturas/Test%20CV.zip"),
+    ],
+)
+def test_notebook_download_uses_the_kernel_server_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, root_kind: str, file_url: str
+) -> None:
+    from jupyter_server import serverapp
+
+    repo = tmp_path / "repo"
+    notebooks = repo / "notebooks"
+    root = {"notebooks": notebooks, "repo": repo, "parent": tmp_path}[root_kind]
+    monkeypatch.setattr(composition, "REPOSITORY_ROOT", repo)
+    monkeypatch.setattr(
+        composition, "APPLICATIONS_PATH", repo / "output" / "candidaturas"
+    )
+    monkeypatch.setattr(
+        serverapp,
+        "list_running_servers",
+        lambda: [
+            {"pid": 0, "root_dir": str(repo), "base_url": "/"},
+            {"pid": os.getppid(), "root_dir": str(root), "base_url": "/jupyter/"},
+        ],
+    )
+
+    downloads = composition.read_notebook_downloads()
+
+    expected_output = notebooks if root_kind == "notebooks" else repo
+    assert downloads.output_path == expected_output / "output" / "candidaturas"
+    assert (
+        downloads.href(downloads.output_path / "Test CV.zip")
+        == f"/jupyter/files/{file_url}?download=1"
+    )

@@ -71,7 +71,7 @@ uv run jupyter nbconvert --clear-output --inplace notebooks/select_and_score_off
 
 ## Preparar candidaturas
 
-Ejecuta **Preparar candidaturas** después de la selección que quieras usar. La celda prepara un ZIP descargable por cada oferta de la shortlist. Incluye la oferta con su enlace y descripción guardada en SQLite, el CV y la carta de motivación en Word. Los archivos quedan en `output/candidaturas/`.
+Ejecuta **Preparar candidaturas** después de la selección que quieras usar. La celda prepara un ZIP descargable por cada oferta de la shortlist. Incluye la oferta con su enlace y descripción guardada en SQLite, el CV y la carta de motivación en Word. Los archivos se guardan en `output/candidaturas/` del proyecto o, si Jupyter se abrió desde `notebooks/`, en `notebooks/output/candidaturas/`.
 
 Para probar la descarga con una oferta ya guardada, ejecuta la primera celda del notebook y después **Preparar candidaturas**. Cuando no hay ofertas en «Las mejores», la celda muestra un desplegable con las ofertas de LinkedIn que tienen descripción. Elige una y pulsa **Generar ZIP**. La prueba se hace con el detalle local guardado.
 
