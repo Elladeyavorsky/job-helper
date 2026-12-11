@@ -50,10 +50,7 @@ _REASONS = {
     ),
     "migration_failed": (
         Kind.CONFLICT,
-        (
-            "no se pudo migrar; la base de datos queda como estaba y hay una copia "
-            "junto a ella"
-        ),
+        "no se pudo completar la migración; la base de datos queda como estaba",
     ),
     "session": (Kind.UNAVAILABLE, "LinkedIn no tiene la sesión iniciada"),
     "in_use": (

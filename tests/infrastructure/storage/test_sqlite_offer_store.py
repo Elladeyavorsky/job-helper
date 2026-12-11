@@ -338,6 +338,25 @@ def test_migration_rolls_back_after_a_failure(
     assert _execute(backup, "PRAGMA integrity_check") == [("ok",)]
 
 
+def test_failed_backup_is_discarded_without_migrating(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _legacy_database(tmp_path, 2)
+    original = path.read_bytes()
+
+    def corrupt_backup(source: sqlite3.Connection, backup: Path) -> None:
+        backup.write_text("copia inválida", encoding="utf-8")
+        raise sqlite3.DatabaseError("fallo de integridad")
+
+    monkeypatch.setattr(sqlite_offer_store, "_copy_database", corrupt_backup)
+    with pytest.raises(DomainError, match="store.migration_failed") as caught:
+        SqliteOfferStore(path).load_tracked_offers()
+
+    assert caught.value.source == str(path)
+    assert path.read_bytes() == original
+    assert list(tmp_path.glob("*.bak")) == []
+
+
 def test_snapshot_has_only_allowed_fields_and_its_url_is_canonical(
     tmp_path: Path,
 ) -> None:
@@ -359,6 +378,7 @@ def test_snapshot_has_only_allowed_fields_and_its_url_is_canonical(
 
     (saved,) = store.load_tracked_offers()
     assert saved.offer == replace(offer, url="https://www.linkedin.com/jobs/view/123")
+    assert saved.identity.url == saved.offer.url
     (raw,) = _execute(path, "SELECT offer_json FROM tracked_offers")[0]
     snapshot = json.loads(raw)
     assert set(snapshot) == {

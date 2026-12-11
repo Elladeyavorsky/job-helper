@@ -178,18 +178,21 @@ class SqliteOfferStore(OfferStore):
 
     def _prepare_schema(self, connection: sqlite3.Connection) -> bool:
         """Si hay una versión antigua, copia su instantánea y luego la migra."""
-        backup = None
+        migrating = False
+        verified_backup = None
         try:
             with _transaction(connection, "BEGIN"):
                 version = self._read_version(connection)
                 if version in (0, _SCHEMA_VERSION):
                     return version != 0
+                migrating = True
                 backup = self._reserve_backup(version)
                 try:
                     _copy_database(connection, backup)
                 except (sqlite3.Error, OSError):
-                    backup.unlink()
+                    backup.unlink(missing_ok=True)
                     raise
+                verified_backup = backup
             with _transaction(connection, "BEGIN IMMEDIATE"):
                 current = self._read_version(connection)
                 if current != _SCHEMA_VERSION:
@@ -197,12 +200,12 @@ class SqliteOfferStore(OfferStore):
                         raise ValueError("la versión cambió durante la copia")
                     _migrate(connection, version)
         except (sqlite3.Error, OSError, ValueError, DomainError) as error:
-            if backup is None and not isinstance(error, OSError):
+            if not migrating:
                 raise
             fail(
                 "store",
                 "migration_failed",
-                source=str(backup or self._path),
+                source=str(verified_backup or self._path),
                 cause=error,
             )
         return True
@@ -379,7 +382,9 @@ def _to_row(offer: TrackedOffer) -> dict[str, object]:
     return {
         "id": offer.key,
         "offer_id": offer.identity.offer_id,
-        "url": offer.identity.url,
+        "url": _snapshot_url(offer.identity.offer_id, offer.identity.url, offer.origin)
+        if offer.origin is OfferOrigin.LINKEDIN
+        else offer.identity.url,
         "title": offer.identity.title,
         "company": offer.identity.company,
         "location": offer.identity.location,
