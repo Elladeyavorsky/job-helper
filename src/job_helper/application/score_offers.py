@@ -39,5 +39,9 @@ class ScoreOffers:
         scored = [
             score_offer(offer, terms, criteria) for offer in self._offers.load_offers()
         ]
-        best = best_offers(scored, fit_threshold=criteria.limits.fit_threshold)
+        best = best_offers(
+            scored,
+            fit_threshold=criteria.limits.fit_threshold,
+            hybrid_stack_threshold=criteria.limits.hybrid_stack_threshold,
+        )
         return ScoredOffers(best=tuple(summarize_scored(item) for item in best))

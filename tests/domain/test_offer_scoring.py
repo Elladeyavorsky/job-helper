@@ -8,6 +8,7 @@ from job_helper.domain import (
     AspectScore,
     LeftOutOffer,
     LeftOutReason,
+    Modality,
     OfferRanking,
     RubricAspect,
     ScoredOffer,
@@ -142,6 +143,35 @@ def test_rank_offers_reason_values() -> None:
     assert [reason.value for reason in LeftOutReason] == [
         "below_threshold",
         "best_limit",
+        "hybrid_stack_below_threshold",
+    ]
+
+
+def test_hybrid_stack_threshold_applies_only_to_hybrids_and_is_inclusive() -> None:
+    def candidate(offer_id: str, modality: Modality, stack: int) -> ScoredOffer:
+        return ScoredOffer(
+            offer=make_offer(offer_id, modality=modality),
+            aspects=(
+                AspectScore(
+                    aspect=RubricAspect.STACK_FIT, score=stack, reason="motivo"
+                ),
+            ),
+            total=90,
+        )
+
+    ranking = rank_offers(
+        [
+            candidate("híbrida-fuera", Modality.HYBRID, 69),
+            candidate("remota", Modality.REMOTE, 69),
+            candidate("híbrida-en-el-mínimo", Modality.HYBRID, 70),
+        ],
+        fit_threshold=70,
+        hybrid_stack_threshold=70,
+    )
+
+    assert _ids(ranking.best) == ["remota", "híbrida-en-el-mínimo"]
+    assert _left_out(ranking.left_out) == [
+        ("híbrida-fuera", "hybrid_stack_below_threshold")
     ]
 
 

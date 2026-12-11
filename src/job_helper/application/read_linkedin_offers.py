@@ -174,7 +174,13 @@ class ReadLinkedInOffers:
                     if card.offer_id not in seen:
                         cards.append(card)
                         seen.add(card.offer_id)
-                stop = self._open_cards(reader, criteria, cards, progress)
+                stop = self._open_cards(
+                    reader,
+                    criteria,
+                    cards,
+                    progress,
+                    search_limit=query.max_offers_opened,
+                )
                 if stop:
                     return stop
         return None
@@ -185,6 +191,8 @@ class ReadLinkedInOffers:
         criteria: Criteria,
         cards: Sequence[OfferCard],
         progress: _Progress,
+        *,
+        search_limit: int | None,
     ) -> StopReason | None:
         eligible = []
         for card in cards:
@@ -197,6 +205,9 @@ class ReadLinkedInOffers:
             if stop := progress.budget.stop_before_opening():
                 progress.discovered.extend(eligible[position:])
                 return stop
+            if search_limit is not None and position >= search_limit:
+                progress.discovered.extend(eligible[position:])
+                break
             try:
                 self._record(ActivityEvent.OFFER_OPENED, url=card.url)
                 progress.budget = progress.budget.with_offer_opened()

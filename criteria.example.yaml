@@ -15,6 +15,8 @@ searches:
     # Antigüedad máxima de la oferta, como valor del parámetro f_TPR de LinkedIn:
     # r86400 son las últimas 24 horas (f_TPR=r86400).
     posted_within: r86400
+    # Tope opcional de aperturas por ubicación de esta búsqueda.
+    # max_offers_opened: 2
   # Puestos que se buscan.
   - roles:
       - Backend Developer
@@ -38,6 +40,8 @@ limits:
   max_offers_opened_per_day: 60
   # Puntuación mínima, sobre 100, para considerar que una oferta encaja.
   fit_threshold: 70
+  # Umbral técnico adicional y opcional para híbridas.
+  # hybrid_stack_threshold: 70
 
 # Preferencias con las que se puntúa una oferta.
 preferences:
@@ -75,7 +79,10 @@ exclusions:
     - principal
   modalities:
     - onsite
-  # Descarta híbridos y presenciales fuera de los lugares preferidos o sin lugar.
+  # Exige una modalidad publicada cuando se activa esta opción.
+  require_known_modality: false
+  # Usa locations para híbridas y presenciales. En remoto, solo filtra si
+  # remote_locations está configurado.
   outside_preferred_locations: true
   # Si se publica el máximo, lo compara con preferences.salary.minimum.
   salary_below_minimum: true

@@ -81,7 +81,11 @@ class SelectAndScoreOffers:
             )
             for sighting in review.rejected_sightings
         )
-        ranking = rank_offers(scored, fit_threshold=criteria.limits.fit_threshold)
+        ranking = rank_offers(
+            scored,
+            fit_threshold=criteria.limits.fit_threshold,
+            hybrid_stack_threshold=criteria.limits.hybrid_stack_threshold,
+        )
         # Una sola escritura, al final: si algo falla antes, no cambia nada.
         if records:
             self._store.save_tracked_offers(records)

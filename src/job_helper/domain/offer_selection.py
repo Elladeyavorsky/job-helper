@@ -8,6 +8,7 @@ from job_helper.domain.criteria import Criteria
 from job_helper.domain.languages import unaccepted_language
 from job_helper.domain.modality import Modality
 from job_helper.domain.offer import Offer, same_identity
+from job_helper.domain.remote_location import matches_remote_location
 from job_helper.domain.text_match import contains_term, same_text
 
 
@@ -112,9 +113,8 @@ def _mark_rejections(mark: OfferMark | None) -> tuple[Rejection, ...]:
 def exclusion_rejections(offer: Offer, criteria: Criteria) -> tuple[Rejection, ...]:
     """Motivos de descarte por los criterios, en el orden de venturars/job-helper.
 
-    Un dato que la oferta no publica no la excluye, salvo el lugar de un puesto
-    híbrido o presencial, como en venturars: sin lugar no se puede saber si
-    está en uno de los preferidos.
+    Los filtros de ubicación y modalidad pueden exigir que la oferta publique
+    los datos necesarios para comprobar una preferencia.
     """
     exclusions = criteria.exclusions
     return (
@@ -128,7 +128,9 @@ def exclusion_rejections(offer: Offer, criteria: Criteria) -> tuple[Rejection, .
         ),
         *_technology_rejections(offer, exclusions.technologies),
         *_term_rejections(
-            RejectionReason.SENIORITY, offer.seniority, exclusions.seniority
+            RejectionReason.SENIORITY,
+            offer.seniority or offer.title,
+            exclusions.seniority,
         ),
         *_term_rejections(RejectionReason.COMPANY, offer.company, exclusions.companies),
         *_term_rejections(RejectionReason.SECTOR, offer.sector, exclusions.sectors),
@@ -167,7 +169,12 @@ def _technology_rejections(
 
 
 def _modality_rejections(offer: Offer, criteria: Criteria) -> tuple[Rejection, ...]:
-    if offer.modality is None or offer.modality not in criteria.exclusions.modalities:
+    exclusions = criteria.exclusions
+    if offer.modality is None:
+        if exclusions.require_known_modality:
+            return (Rejection(reason=RejectionReason.MODALITY, detail="no publicada"),)
+        return ()
+    if offer.modality not in exclusions.modalities:
         return ()
     return (Rejection(reason=RejectionReason.MODALITY, detail=offer.modality.value),)
 
@@ -175,13 +182,18 @@ def _modality_rejections(offer: Offer, criteria: Criteria) -> tuple[Rejection, .
 def _outside_location_rejections(
     offer: Offer, criteria: Criteria
 ) -> tuple[Rejection, ...]:
-    if not criteria.exclusions.outside_preferred_locations or offer.modality not in (
-        Modality.HYBRID,
-        Modality.ONSITE,
-    ):
+    if not criteria.exclusions.outside_preferred_locations or offer.modality is None:
+        return ()
+    preferences = criteria.preferences
+    if offer.modality is Modality.REMOTE and not preferences.remote_locations:
         return ()
     location = offer.location or ""
-    if any(contains_term(location, place) for place in criteria.preferences.locations):
+    if any(contains_term(location, place) for place in preferences.locations):
+        return ()
+    if offer.modality is Modality.REMOTE and any(
+        matches_remote_location(location, place)
+        for place in preferences.remote_locations
+    ):
         return ()
     return (Rejection(reason=RejectionReason.OUTSIDE_LOCATION),)
 

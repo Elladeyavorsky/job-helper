@@ -258,6 +258,32 @@ def test_outside_location_without_preferred_places() -> None:
     assert _reasons(selection) == {"con-lugar": [("outside_location", None)]}
 
 
+def test_configured_remote_locations_can_filter_remote_offers() -> None:
+    criteria = make_criteria(
+        **{
+            "preferences.locations": ("Barcelona",),
+            "preferences.remote_locations": ("Europe",),
+            "exclusions.require_known_modality": True,
+        }
+    )
+    selection = select_offers(
+        [
+            make_offer("spain", location="Madrid, España"),
+            make_offer("outside", location="United States"),
+            make_offer("unknown", location="Barcelona", modality=None),
+            make_offer("hybrid", location="Madrid, España", modality=Modality.HYBRID),
+        ],
+        criteria,
+    )
+
+    assert _accepted(selection) == ["spain"]
+    assert _reasons(selection) == {
+        "outside": [("outside_location", None)],
+        "unknown": [("modality", "no publicada")],
+        "hybrid": [("outside_location", None)],
+    }
+
+
 def test_technology_in_title_or_description() -> None:
     criteria = _exclusions(technologies=("cobol",))
 

@@ -12,6 +12,7 @@ from job_helper.domain import (
     ActivityEvent,
     Criteria,
     DomainError,
+    Modality,
     OfferOrigin,
     OfferStatus,
     RiskSignal,
@@ -65,6 +66,26 @@ def test_at_most_three_searches_and_thirty_openings() -> None:
     )
     assert len(reading.discovered) == 4
     assert run.events.count("board") == 1
+
+
+def test_first_search_can_leave_an_opening_for_the_next() -> None:
+    remote = replace(SEARCH, locations=("Europe",), max_offers_opened=2)
+    hybrid = replace(SEARCH, locations=("Barcelona",), modality=Modality.HYBRID)
+    criteria = make_criteria(
+        searches=(remote, hybrid), **{"limits.max_offers_opened": 3}
+    )
+    run = Reading(criteria)
+    run.board.results = [
+        (make_card("r1"), make_card("r2"), make_card("r3")),
+        (make_card("h1"), make_card("h2")),
+    ]
+
+    reading = run.read.execute()
+
+    assert reading.searches == 2
+    assert [offer.offer_id for offer in reading.opened] == ["r1", "r2", "h1"]
+    assert [card.offer_id for card in reading.discovered] == ["r3", "h2"]
+    assert reading.stop == "max_offers_opened"
 
 
 @pytest.mark.parametrize("opened_before", [59, 60])

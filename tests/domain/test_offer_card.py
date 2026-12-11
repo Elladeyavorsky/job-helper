@@ -63,6 +63,11 @@ def test_technology_in_the_title_discards_the_card() -> None:
     assert _reasons(card, technologies=("cobol",)) == [("technology", "cobol")]
 
 
+def test_seniority_in_the_title_discards_the_card() -> None:
+    card = make_card(title="Senior Automation Engineer")
+    assert _reasons(card, seniority=("senior",)) == [("seniority", "senior")]
+
+
 def test_rules_in_order() -> None:
     card = make_card(title="Java cobol", company="Mala")
 

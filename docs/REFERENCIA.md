@@ -87,16 +87,16 @@ Después de las duplicadas y, en los flujos con almacén, las marcas, se aplican
 | `title_word` | El título contiene un término de `exclusions.title_words`. |
 | `description_word` | La descripción contiene un término de `exclusions.description_words`. |
 | `technology` | El título o la descripción contiene una tecnología excluida. |
-| `seniority` | El campo de seniority contiene un término excluido. |
+| `seniority` | El nivel publicado, o el título cuando falta el nivel, contiene un término excluido. |
 | `company` | La empresa contiene un término de `exclusions.companies`. |
 | `sector` | El sector contiene un término excluido. |
 | `contract_type` | El contrato contiene un término excluido. |
 | `language` | El título o la descripción menciona un idioma de la tabla de `languages.py` que no está aceptado. También se descarta cada idioma de `required_languages` fuera de la lista. |
-| `modality` | La modalidad publicada está en `exclusions.modalities`. |
-| `outside_location` | El filtro está activo y la oferta híbrida o presencial queda fuera de `preferences.locations` o carece de ubicación. |
+| `modality` | La modalidad publicada está en `exclusions.modalities` o falta con `require_known_modality` activo. |
+| `outside_location` | Con el filtro activo, las híbridas y presenciales deben coincidir con `preferences.locations`. Si también se configura `remote_locations`, una remota debe coincidir con alguna de las dos listas. |
 | `salary` | El filtro está activo y `salary_max` publicado queda debajo de `preferences.salary.minimum`. |
 
-En una tarjeta de LinkedIn se evalúan título, empresa y tecnología en el título. Un descarte en ese punto queda como `excluded` sin detalle y no consume una apertura.
+En una tarjeta de LinkedIn se evalúan título, empresa y términos de nivel o tecnología en el título. Un descarte en ese punto queda como `excluded` sin detalle y no consume una apertura.
 
 ## Puntuación
 
@@ -105,13 +105,15 @@ En una tarjeta de LinkedIn se evalúan título, empresa y tecnología en el tít
 | Aspecto | Regla |
 | --- | --- |
 | `stack_fit` | Se calcula el porcentaje de las tecnologías detectadas en los requisitos que cubre el perfil. Una dominada cuenta como 1 y una en aprendizaje como 7/10. Si el anuncio da alternativas, se usa la que tenga más crédito. Sin tecnologías identificadas, el aspecto vale 0. |
-| `seniority` | Se usa el campo de seniority cuando está presente y el título cuando falta. Se reconocen `junior`/`jr`, `mid` y `senior`/`sr`. Coincidir con el nivel deseado da 100, detectar solo otros niveles da 0 y la ausencia de nivel reconocido da 50. |
+| `seniority` | Se usa el campo de seniority cuando está presente y el título cuando falta. Se reconocen términos como `junior`, `entry-level`, `débutant`, `mid` y `senior`. Coincidir con el nivel deseado da 100, detectar solo otros niveles da 0 y la ausencia de nivel reconocido da 50. |
 | `modality_and_location` | Media de la modalidad (remoto 100, híbrido 50, presencial 0, desconocida 50) y la ubicación (100 si coincide, 0 si falta o queda fuera). Las ofertas remotas también coinciden con los lugares de `preferences.remote_locations`, una lista opcional que admite `Europe`. |
 | `salary` | Usa `salary_max` si existe y `salary_min` si falta el máximo. Por debajo de `minimum` da 0 y a partir de `desired` da 100. Entre ambos interpola linealmente. Si falta el salario, vale 100 con `missing_salary_does_not_penalize: true` y 0 con `false`. |
 | `company_trust` | Porcentaje de señales configuradas y presentes. Sin señales configuradas, 0. Son positivas `verified_page`, `employee_count`, `company_age`, `recruitment_agency_or_consultancy` y `repost`. |
 | `company_size` | 100 si el intervalo publicado cabe por completo en alguno de los rangos preferidos, con extremos incluidos. 0 si falta o queda fuera. |
 
 La shortlist incluye hasta cinco ofertas con `total ≥ fit_threshold`. El orden es descendente y los empates conservan el orden de entrada. Las demás puntuadas quedan con `below_threshold` o `best_limit`. La memoria solo aporta contexto a la shortlist. En LinkedIn, un salario o un tamaño ausente puede limitar cuántas ofertas alcanzan el umbral.
+
+Con `limits.hybrid_stack_threshold`, las híbridas también deben alcanzar ese mínimo en `stack_fit`. Si quedan por debajo, el motivo es `hybrid_stack_below_threshold`.
 
 La detección de tecnologías usa un vocabulario local de nombres y alias junto con los términos del perfil. Usa la sección de requisitos cuando reconoce su encabezado y corta en los encabezados de requisitos deseables o beneficios que reconoce. Si no encuentra una sección de requisitos, usa el título y el cuerpo del anuncio. El desglose identifica qué términos detectó. Las herramientas fuera del vocabulario pueden quedar sin detectar.
 
@@ -120,6 +122,8 @@ La detección de tecnologías usa un vocabulario local de nombres y alias junto 
 ## Lectura de LinkedIn
 
 La aplicación valida el perfil y los criterios, comprueba el bloqueo, carga los identificadores conocidos y abre un contexto de Chrome. Comprueba la sesión y busca dentro de ese contexto.
+
+Cada elemento de `searches` puede indicar `max_offers_opened` para limitar las aperturas por ubicación de esa búsqueda y dejar margen a las siguientes. Se aplican también los límites por ejecución y por día.
 
 1. Abre `/jobs/search/` y observa las señales de riesgo. Rellena el buscador con los roles unidos por `OR` y el texto de la modalidad, pulsa Enter y espera la página de resultados.
 2. Elige la sugerencia cuyo texto normalizado empieza por la ubicación solicitada. Configura la fecha en «Todos los filtros» y aplica los filtros. Hay etiquetas en español e inglés.

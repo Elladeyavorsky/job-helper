@@ -29,12 +29,18 @@ class Search:
     locations: tuple[str, ...]
     modality: Modality
     posted_within: str
+    max_offers_opened: int | None = None
 
     def __post_init__(self) -> None:
         if not self.roles:
             fail("criteria", "invalid", field="roles")
         if not self.locations:
             fail("criteria", "invalid", field="locations")
+        if self.max_offers_opened is not None:
+            if self.max_offers_opened < 1:
+                fail("criteria", "invalid", field="max_offers_opened")
+            if self.max_offers_opened > HARD_MAX_OFFERS_OPENED:
+                fail("criteria", "limit_exceeded", field="max_offers_opened")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -45,6 +51,7 @@ class SearchQuery:
     location: str
     modality: Modality
     posted_within: str
+    max_offers_opened: int | None = None
 
     @property
     def keywords(self) -> str:
@@ -60,6 +67,7 @@ class Limits:
     max_offers_opened: int
     max_offers_opened_per_day: int
     fit_threshold: int
+    hybrid_stack_threshold: int | None = None
 
     def __post_init__(self) -> None:
         caps = {
@@ -75,6 +83,10 @@ class Limits:
                 fail("criteria", "limit_exceeded", field=name)
         if not 0 <= self.fit_threshold <= 100:
             fail("criteria", "invalid", field="fit_threshold")
+        if self.hybrid_stack_threshold is not None and not (
+            0 <= self.hybrid_stack_threshold <= 100
+        ):
+            fail("criteria", "invalid", field="hybrid_stack_threshold")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -119,6 +131,7 @@ class Exclusions:
     companies: tuple[str, ...]
     sectors: tuple[str, ...]
     contract_types: tuple[str, ...]
+    require_known_modality: bool = False
 
 
 class RubricAspect(StrEnum):
@@ -195,6 +208,7 @@ class Criteria:
                 location=location,
                 modality=search.modality,
                 posted_within=search.posted_within,
+                max_offers_opened=search.max_offers_opened,
             )
             for search in self.searches
             for location in search.locations

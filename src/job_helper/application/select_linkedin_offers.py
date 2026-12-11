@@ -111,7 +111,11 @@ class SelectLinkedInOffers:
             )
         if records:
             self._store.save_tracked_offers(records)
-        ranking = rank_offers(scored, fit_threshold=criteria.limits.fit_threshold)
+        ranking = rank_offers(
+            scored,
+            fit_threshold=criteria.limits.fit_threshold,
+            hybrid_stack_threshold=criteria.limits.hybrid_stack_threshold,
+        )
         memory_available = update_memory(self._memory, tracked)
         return shortlist_result(
             ranking,

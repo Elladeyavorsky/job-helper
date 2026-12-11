@@ -37,8 +37,15 @@ _MODALITY_NAMES = {
     None: "modalidad no publicada",
 }
 _SENIORITY_WORDS = {
-    Seniority.JUNIOR: ("junior", "jr"),
-    Seniority.MID: ("mid",),
+    Seniority.JUNIOR: (
+        "junior",
+        "jr",
+        "entry level",
+        "entry-level",
+        "débutant",
+        "débutante",
+    ),
+    Seniority.MID: ("mid", "intermediate", "intermedio", "confirmé", "confirmée"),
     Seniority.SENIOR: ("senior", "sr"),
 }
 

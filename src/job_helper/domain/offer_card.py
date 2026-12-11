@@ -37,7 +37,7 @@ class OfferCard:
 
 
 def card_rejections(card: OfferCard, exclusions: Exclusions) -> tuple[Rejection, ...]:
-    """Lo que descarta la tarjeta sin abrirla: título, empresa y tecnología del título."""
+    """Aplica las exclusiones que pueden comprobarse en el título y la empresa."""
     return (
         *(
             Rejection(reason=RejectionReason.TITLE_WORD, detail=word)
@@ -53,5 +53,10 @@ def card_rejections(card: OfferCard, exclusions: Exclusions) -> tuple[Rejection,
             Rejection(reason=RejectionReason.TECHNOLOGY, detail=technology)
             for technology in exclusions.technologies
             if contains_term(card.title, technology)
+        ),
+        *(
+            Rejection(reason=RejectionReason.SENIORITY, detail=level)
+            for level in exclusions.seniority
+            if contains_term(card.title, level)
         ),
     )

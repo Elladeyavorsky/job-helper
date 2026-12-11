@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from job_helper.domain.criteria import RubricAspect
+from job_helper.domain.modality import Modality
 from job_helper.domain.offer import Offer
 
 BEST_OFFERS_LIMIT = 5
@@ -37,6 +38,7 @@ class LeftOutReason(StrEnum):
 
     BELOW_THRESHOLD = "below_threshold"
     BEST_LIMIT = "best_limit"
+    HYBRID_STACK_BELOW_THRESHOLD = "hybrid_stack_below_threshold"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -55,14 +57,29 @@ class OfferRanking:
     left_out: tuple[LeftOutOffer, ...]
 
 
-def rank_offers(scored: Sequence[ScoredOffer], *, fit_threshold: int) -> OfferRanking:
+def rank_offers(
+    scored: Sequence[ScoredOffer],
+    *,
+    fit_threshold: int,
+    hybrid_stack_threshold: int | None = None,
+) -> OfferRanking:
     """Separa las mejores, que llegan al umbral y tienen un máximo, del resto."""
     # El orden es estable: a igual total se conserva el orden de entrada.
     ordered = sorted(scored, key=lambda item: item.total, reverse=True)
     best: list[ScoredOffer] = []
     left_out: list[LeftOutOffer] = []
     for item in ordered:
-        if item.total < fit_threshold:
+        if (
+            hybrid_stack_threshold is not None
+            and item.offer.modality is Modality.HYBRID
+            and not any(
+                aspect.aspect is RubricAspect.STACK_FIT
+                and aspect.score >= hybrid_stack_threshold
+                for aspect in item.aspects
+            )
+        ):
+            reason = LeftOutReason.HYBRID_STACK_BELOW_THRESHOLD
+        elif item.total < fit_threshold:
             reason = LeftOutReason.BELOW_THRESHOLD
         elif len(best) < BEST_OFFERS_LIMIT:
             best.append(item)
@@ -74,7 +91,14 @@ def rank_offers(scored: Sequence[ScoredOffer], *, fit_threshold: int) -> OfferRa
 
 
 def best_offers(
-    scored: Sequence[ScoredOffer], *, fit_threshold: int
+    scored: Sequence[ScoredOffer],
+    *,
+    fit_threshold: int,
+    hybrid_stack_threshold: int | None = None,
 ) -> tuple[ScoredOffer, ...]:
     """Las que llegan al umbral, de mayor a menor total y con un máximo fijo."""
-    return rank_offers(scored, fit_threshold=fit_threshold).best
+    return rank_offers(
+        scored,
+        fit_threshold=fit_threshold,
+        hybrid_stack_threshold=hybrid_stack_threshold,
+    ).best

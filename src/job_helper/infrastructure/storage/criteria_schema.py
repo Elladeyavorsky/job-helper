@@ -32,6 +32,7 @@ class SearchSchema(_Section):
     locations: list[Text]
     modality: ModalityName
     posted_within: PostedWithin
+    max_offers_opened: int | None = None
 
 
 class LimitsSchema(_Section):
@@ -39,6 +40,7 @@ class LimitsSchema(_Section):
     max_offers_opened: int
     max_offers_opened_per_day: int
     fit_threshold: int
+    hybrid_stack_threshold: int | None = None
 
 
 class SalaryPreferenceSchema(_Section):
@@ -67,6 +69,7 @@ class PreferencesSchema(_Section):
 class ExclusionsSchema(_Section):
     seniority: list[Text]
     modalities: list[ModalityName]
+    require_known_modality: bool = False
     outside_preferred_locations: bool
     salary_below_minimum: bool
     title_words: list[Text]
