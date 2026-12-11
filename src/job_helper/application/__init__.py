@@ -22,6 +22,9 @@ from job_helper.application.offer_summaries import (
     ScoredOfferSummary,
     SimilarOfferSummary,
 )
+from job_helper.application.prepare_application_documents import (
+    PrepareApplicationDocuments,
+)
 from job_helper.application.profile_source import ProfileSource
 from job_helper.application.read_and_select_linkedin_offers import (
     LinkedInSelection,
@@ -61,6 +64,7 @@ __all__ = [
     "OfferSource",
     "OfferStore",
     "OfferSummary",
+    "PrepareApplicationDocuments",
     "ProfileAndCriteriaCheck",
     "ProfileSource",
     "ReadAndSelectLinkedInOffers",

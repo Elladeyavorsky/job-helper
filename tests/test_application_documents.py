@@ -1,0 +1,157 @@
+"""Candidaturas descargables con CV y ofertas ficticios y una respuesta simulada."""
+
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+from docx import Document
+from support import make_offer, make_tracked
+
+from job_helper.application import PrepareApplicationDocuments, SelectedAndScoredOffers
+from job_helper.application.offer_summaries import ScoredOfferSummary
+from job_helper.domain import DomainError, OfferOrigin
+from job_helper.infrastructure.documents.ollama_application_composer import (
+    OllamaApplicationComposer,
+)
+from job_helper.infrastructure.documents.word_application_writer import (
+    WordApplicationDocumentWriter,
+)
+from job_helper.infrastructure.storage import SqliteOfferStore
+from job_helper.infrastructure.storage.markdown_curriculum_source import (
+    MarkdownCurriculumSource,
+)
+
+CV = """# Candidata Ejemplo
+candidata@example.com
+## Experience
+### Automation Specialist, 2025
+Empresa anterior
+- Maintained the documentation for an internal tool.
+- Built workflow automation with n8n to validate incoming files.
+## Skills
+- n8n and REST APIs.
+"""
+
+
+def _selection(*ids: str) -> SelectedAndScoredOffers:
+    return SelectedAndScoredOffers(
+        best=tuple(
+            ScoredOfferSummary(
+                offer_id=offer_id,
+                title=f"Puesto {offer_id}",
+                company=f"Empresa {offer_id}",
+                url=f"https://example.com/{offer_id}",
+                total=90,
+                aspects=(),
+            )
+            for offer_id in ids
+        ),
+        left_out=(),
+        rejected=(),
+        memory_available=True,
+    )
+
+
+def test_drafts_only_for_the_shortlist_and_checks_keyword_evidence(
+    tmp_path: Path,
+) -> None:
+    base = tmp_path / "cv.md"
+    base.write_text(CV, encoding="utf-8")
+    store = SqliteOfferStore(tmp_path / "offers.sqlite3")
+    offer = make_offer(
+        "1", description="Build workflow automation with n8n and Kubernetes."
+    )
+    store.save_tracked_offers(
+        (
+            make_tracked("1", key=None, offer=offer),
+            make_tracked("2", key=None, with_offer=True),
+            make_tracked("3", key=None, origin=OfferOrigin.LOCAL),
+        )
+    )
+    sent = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "http://127.0.0.1:11434/api/chat"
+        payload = json.loads(request.content)
+        assert payload["format"]["properties"]["priorities"]["items"]["enum"] == [
+            3,
+            4,
+            6,
+        ]
+        context = json.loads(payload["messages"][1]["content"])
+        assert "candidata@example.com" not in request.content.decode()
+        sent.append(context["oferta"])
+        return httpx.Response(
+            200,
+            json={
+                "message": {
+                    "content": json.dumps(
+                        {
+                            "priorities": [3, 4],
+                            "language": "en",
+                            "opening": "I am applying to work on the workflow automation described in your posting.",
+                            "example": "I built an n8n workflow to validate incoming files and documented its behavior.",
+                            "closing": "I would welcome a conversation about the file intake requirements.",
+                            "keywords": [
+                                "workflow automation",
+                                "N8N",
+                                "Kubernetes",
+                                "unsupported",
+                            ],
+                        }
+                    )
+                }
+            },
+        )
+
+    use_case = PrepareApplicationDocuments(
+        curriculum=MarkdownCurriculumSource(base),
+        offers=store,
+        composer=OllamaApplicationComposer(
+            model="local", transport=httpx.MockTransport(respond)
+        ),
+        writer=WordApplicationDocumentWriter(tmp_path / "drafts"),
+    )
+    result = use_case.execute(_selection("3", "1"), origin="linkedin")
+
+    (pair,) = result.documents
+    assert [failure.offer_id for failure in result.failures] == ["3"]
+    assert sent == [
+        {"puesto": offer.title, "empresa": offer.company, "detalle": offer.description}
+    ]
+    assert pair.keywords.matched == ("workflow automation", "N8N")
+    assert pair.keywords.review == ("Kubernetes",)
+    resume = Document(pair.resume)
+    letter = Document(pair.letter)
+    paragraphs = [paragraph.text for paragraph in resume.paragraphs]
+    assert paragraphs.index(
+        "Built workflow automation with n8n to validate incoming files."
+    ) < paragraphs.index("Maintained the documentation for an internal tool.")
+    assert paragraphs[0] == "Candidata Ejemplo"
+    assert resume.tables == [] and letter.tables == []
+    assert resume.sections[0].header.paragraphs[0].text == ""
+    assert pair.resume.stat().st_mode & 0o777 == 0o600
+    assert str(offer.company) in "\n".join(
+        paragraph.text for paragraph in letter.paragraphs
+    )
+    assert "Kubernetes" not in "\n".join(paragraphs)
+
+
+def test_empty_shortlist_needs_no_curriculum_or_output(tmp_path: Path) -> None:
+    use_case = PrepareApplicationDocuments(
+        curriculum=MarkdownCurriculumSource(tmp_path / "absent.md"),
+        offers=SqliteOfferStore(tmp_path / "offers.sqlite3"),
+        composer=OllamaApplicationComposer(model="local"),
+        writer=WordApplicationDocumentWriter(tmp_path / "drafts"),
+    )
+    assert use_case.execute(_selection(), origin="linkedin").documents == ()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_curriculum_rejects_an_invalid_priority(tmp_path: Path) -> None:
+    base = tmp_path / "cv.md"
+    base.write_text(CV, encoding="utf-8")
+    cv = MarkdownCurriculumSource(base).load_curriculum()
+    with pytest.raises(DomainError, match="document.invalid"):
+        cv.prioritize((1,))

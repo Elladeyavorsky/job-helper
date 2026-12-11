@@ -41,6 +41,12 @@ CODES = [
     ("run", "blocked", Kind.CONFLICT),
     ("browser", "in_use", Kind.CONFLICT),
     ("memory", "unreachable", Kind.UNAVAILABLE),
+    ("cv", "not_found", Kind.NOT_FOUND),
+    ("cv", "malformed", Kind.VALIDATION),
+    ("document", "missing", Kind.VALIDATION),
+    ("document", "invalid", Kind.VALIDATION),
+    ("document", "unreachable", Kind.UNAVAILABLE),
+    ("document", "write_failed", Kind.UNAVAILABLE),
 ]
 
 

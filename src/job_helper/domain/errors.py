@@ -30,6 +30,7 @@ _REASONS = {
         "la clave es de una versión anterior; consulta la migración en docs/REFERENCIA.md",
     ),
     "unreachable": (Kind.UNAVAILABLE, "no responde"),
+    "write_failed": (Kind.UNAVAILABLE, "no se pudieron guardar los documentos"),
     "unknown": (Kind.NOT_FOUND, "no hay ninguna oferta guardada con ese identificador"),
     "risk": (
         Kind.UNAVAILABLE,
@@ -96,11 +97,16 @@ _CATALOG = {
     "run": ("blocked",),
     "browser": ("in_use",),
     "memory": ("unreachable",),
+    "cv": ("not_found", "malformed"),
+    "document": ("missing", "invalid", "unreachable", "write_failed"),
 }
 
 # Códigos cuyo mensaje no es el de su razón.
 _MESSAGES = {
     "memory.unreachable": "la memoria de ofertas no responde",
+    "document.unreachable": (
+        "Ollama no pudo generar la candidatura; comprueba el servidor y el modelo local"
+    ),
 }
 
 

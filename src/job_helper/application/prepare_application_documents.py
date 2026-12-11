@@ -1,0 +1,164 @@
+"""Prepara dos borradores por cada oferta recomendada de una selección."""
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+from job_helper.application.offer_store import OfferStore
+from job_helper.application.shortlist_result import SelectedAndScoredOffers
+from job_helper.domain import DomainError, OfferOrigin, TrackedOffer, fail
+from job_helper.domain.application_documents import (
+    ApplicationDocumentDraft,
+    Curriculum,
+    KeywordReview,
+    review_keywords,
+)
+
+
+class CurriculumSource(Protocol):
+    """Fuente de hechos y datos de contacto para la candidatura."""
+
+    def load_curriculum(self) -> Curriculum: ...
+
+
+class ApplicationDocumentComposer(Protocol):
+    """Propone prioridades y redacta la carta a partir de las dos fuentes."""
+
+    def draft(
+        self, *, curriculum: Curriculum, title: str, company: str, description: str
+    ) -> ApplicationDocumentDraft: ...
+
+
+class ApplicationDocumentWriter(Protocol):
+    """Escribe juntos los dos documentos de la oferta."""
+
+    def save(
+        self,
+        *,
+        offer_id: str,
+        title: str,
+        company: str,
+        curriculum: Curriculum,
+        draft: ApplicationDocumentDraft,
+    ) -> tuple[Path, Path]: ...
+
+
+@dataclass(frozen=True, kw_only=True)
+class PreparedDocuments:
+    """Los borradores disponibles para descargar y la revisión de términos."""
+
+    offer_id: str
+    title: str
+    company: str
+    resume: Path
+    letter: Path
+    keywords: KeywordReview
+
+
+@dataclass(frozen=True, kw_only=True)
+class ApplicationDocumentFailure:
+    """Oferta cuyos borradores quedaron pendientes y motivo del fallo."""
+
+    offer_id: str
+    title: str
+    message: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class PreparedApplications:
+    """Resultado del lote, en el orden de la shortlist."""
+
+    documents: tuple[PreparedDocuments, ...]
+    failures: tuple[ApplicationDocumentFailure, ...]
+
+
+class PrepareApplicationDocuments:
+    """Usa el detalle de SQLite para preparar los borradores de la shortlist."""
+
+    def __init__(
+        self,
+        *,
+        curriculum: CurriculumSource,
+        offers: OfferStore,
+        composer: ApplicationDocumentComposer,
+        writer: ApplicationDocumentWriter,
+    ) -> None:
+        self._curriculum = curriculum
+        self._offers = offers
+        self._composer = composer
+        self._writer = writer
+
+    def execute(
+        self, selection: SelectedAndScoredOffers, *, origin: str
+    ) -> PreparedApplications:
+        if not selection.best:
+            return PreparedApplications(documents=(), failures=())
+        try:
+            offer_origin = OfferOrigin(origin)
+        except ValueError as error:
+            fail("document", "invalid", field="origin", cause=error)
+        curriculum = self._curriculum.load_curriculum()
+        offers = {
+            row.identity.offer_id: row
+            for row in self._offers.load_tracked_offers()
+            if row.origin is offer_origin
+        }
+        documents: list[PreparedDocuments] = []
+        failures: list[ApplicationDocumentFailure] = []
+        unavailable: DomainError | None = None
+        for summary in selection.best:
+            try:
+                if unavailable is not None:
+                    raise unavailable
+                row = offers.get(summary.offer_id)
+                if row is None:
+                    fail("document", "missing", field="offer")
+                documents.append(self._prepare(curriculum, row))
+            except DomainError as error:
+                if error.code == "document.unreachable":
+                    unavailable = error
+                failures.append(
+                    ApplicationDocumentFailure(
+                        offer_id=summary.offer_id,
+                        title=summary.title,
+                        message=str(error),
+                    )
+                )
+        return PreparedApplications(
+            documents=tuple(documents), failures=tuple(failures)
+        )
+
+    def _prepare(self, cv: Curriculum, row: TrackedOffer) -> PreparedDocuments:
+        identity = row.identity
+        description = (
+            row.offer.description if row.offer is not None else row.description
+        )
+        if not description or not description.strip():
+            fail("document", "missing", field="description")
+        draft = self._composer.draft(
+            curriculum=cv,
+            title=identity.title,
+            company=identity.company,
+            description=description,
+        )
+        review = review_keywords(
+            draft.keywords,
+            curriculum=cv,
+            offer_text=f"{identity.title}\n{description}",
+        )
+        tailored = cv.prioritize(draft.priorities, matched_keywords=review.matched)
+        resume, letter = self._writer.save(
+            offer_id=identity.offer_id,
+            title=identity.title,
+            company=identity.company,
+            curriculum=tailored,
+            draft=draft,
+        )
+        return PreparedDocuments(
+            offer_id=identity.offer_id,
+            title=identity.title,
+            company=identity.company,
+            resume=resume,
+            letter=letter,
+            keywords=review,
+        )

@@ -11,6 +11,7 @@ dependencies = [
     "ollama>=0.6.5",
     "playwright>=1.65.2",
     "pydantic>=2.14.4",
+    "python-docx>=1.2.0",
     "python-dotenv>=1.2.4",
     "pyyaml>=6.0.4",
     "qdrant-client>=1.20.0",
@@ -49,6 +50,7 @@ name = "Adaptadores de infraestructura independientes"
 type = "independence"
 modules = [
     "job_helper.infrastructure.browser",
+    "job_helper.infrastructure.documents",
     "job_helper.infrastructure.memory",
     "job_helper.infrastructure.storage",
 ]

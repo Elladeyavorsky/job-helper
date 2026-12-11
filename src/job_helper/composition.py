@@ -11,6 +11,7 @@ from job_helper.application import (
     LinkedInSelection,
     LogInToLinkedIn,
     MarkOffer,
+    PrepareApplicationDocuments,
     ReadAndSelectLinkedInOffers,
     ReadLinkedInOffers,
     ScoreOffers,
@@ -21,6 +22,12 @@ from job_helper.application import (
 )
 from job_helper.infrastructure.browser import ChromeLinkedInSession, ChromeOfferBoard
 from job_helper.infrastructure.browser.chrome_profile import run_outside_event_loop
+from job_helper.infrastructure.documents.ollama_application_composer import (
+    OllamaApplicationComposer,
+)
+from job_helper.infrastructure.documents.word_application_writer import (
+    WordApplicationDocumentWriter,
+)
 from job_helper.infrastructure.memory import Mem0OfferMemory
 from job_helper.infrastructure.storage import (
     FileRunBlocker,
@@ -30,12 +37,17 @@ from job_helper.infrastructure.storage import (
     YamlCriteriaSource,
     YamlOfferSource,
 )
+from job_helper.infrastructure.storage.markdown_curriculum_source import (
+    MarkdownCurriculumSource,
+)
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 PROFILE_PATH = REPOSITORY_ROOT / "profile.md"
 CRITERIA_PATH = REPOSITORY_ROOT / "criteria.yaml"
 OFFERS_PATH = REPOSITORY_ROOT / "offers.yaml"
 ENV_PATH = REPOSITORY_ROOT / ".env"
+CURRICULUM_PATH = REPOSITORY_ROOT / "data" / "cv-base.md"
+APPLICATIONS_PATH = REPOSITORY_ROOT / "output" / "candidaturas"
 DATABASE_PATH = REPOSITORY_ROOT / "data" / "offers.sqlite3"
 RUN_BLOCK_PATH = REPOSITORY_ROOT / "data" / "run-block"
 ACTIVITY_LOG_PATH = REPOSITORY_ROOT / "data" / "linkedin_activity.log"
@@ -210,4 +222,21 @@ def build_read_and_select_linkedin_offers(
         select_offers=SelectLinkedInOffers(
             store=store, memory=memory, today=date.today
         ),
+    )
+
+
+def build_prepare_application_documents(
+    *,
+    curriculum_path: Path = CURRICULUM_PATH,
+    database_path: Path = DATABASE_PATH,
+    output_path: Path = APPLICATIONS_PATH,
+    environ: Mapping[str, str] = os.environ,
+) -> PrepareApplicationDocuments:
+    """Conecta el CV base, la selección guardada y la exportación editable."""
+    model = environ.get("OLLAMA_APPLICATION_MODEL", "").strip() or "llama3.2"
+    return PrepareApplicationDocuments(
+        curriculum=MarkdownCurriculumSource(curriculum_path),
+        offers=SqliteOfferStore(database_path),
+        composer=OllamaApplicationComposer(model=model),
+        writer=WordApplicationDocumentWriter(output_path),
     )
