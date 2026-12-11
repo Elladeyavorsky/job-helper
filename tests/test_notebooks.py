@@ -229,7 +229,8 @@ def test_notebook_runs_linkedin_use_case() -> None:
         and [type(op) for op in node.ops] == [ast.Eq]
         and isinstance(node.comparators[0], ast.Constant)
     }
-    assert compared == {"linkedin.session", "browser.in_use"}
+    assert compared == {"run.blocked", "linkedin.risk", "browser.in_use"}
+    assert "data/run-block" in ast.unparse(handler)
 
 
 MARK_HELPERS = {
@@ -351,3 +352,17 @@ def test_notebook_warns_without_memory() -> None:
         # El aviso no copia el `offer_id` ni la marca.
         assert "offer_id" not in ast.unparse(guard)
         assert ".mark" not in ast.unparse(guard)
+
+
+def test_notebook_shows_deterministic_scores_and_similar_offers() -> None:
+    nodes = _nodes()
+    attributes = {node.attr for node in nodes if isinstance(node, ast.Attribute)}
+    assert {"aspects", "reason", "similar", "pending_reviewed"} <= attributes
+    assert {"dominated_terms", "learning_terms"} <= attributes
+    assert "unscored" not in attributes
+    assert all(
+        node.format_spec is None
+        for node in nodes
+        if isinstance(node, ast.FormattedValue)
+        and ast.unparse(node.value) == "offer.total"
+    )
