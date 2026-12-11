@@ -7,9 +7,6 @@ requires-python = ">=3.13"
 dependencies = [
     "httpx>=0.29.0",
     "jupyter>=1.1.1",
-    "langchain-core>=1.9.2",
-    "langchain-ollama>=1.2.0",
-    "langsmith>=0.16.9",
     "mem0ai>=2.2.1",
     "ollama>=0.6.5",
     "playwright>=1.65.2",
@@ -52,7 +49,6 @@ name = "Adaptadores de infraestructura independientes"
 type = "independence"
 modules = [
     "job_helper.infrastructure.browser",
-    "job_helper.infrastructure.ai",
     "job_helper.infrastructure.memory",
     "job_helper.infrastructure.storage",
 ]
@@ -62,25 +58,21 @@ modules = [
 # adaptador sin que la cadena indirecta rompa el contrato. Las entradas ignoradas
 # no existen hasta que el adaptador importe la librería.
 [[tool.importlinter.contracts]]
-name = "LangChain, LangGraph y el cliente de Ollama solo en infrastructure.ai"
+name = "Ollama solo en infrastructure.memory"
 type = "forbidden"
 source_modules = ["job_helper"]
-forbidden_modules = ["langchain", "langchain_core", "langchain_ollama", "langgraph", "ollama"]
+forbidden_modules = ["ollama"]
 ignore_imports = [
-    "job_helper.infrastructure.ai -> langchain",
-    "job_helper.infrastructure.ai -> langchain_core",
-    "job_helper.infrastructure.ai -> langchain_ollama",
-    "job_helper.infrastructure.ai -> langgraph",
-    "job_helper.infrastructure.ai -> ollama",
-    "job_helper.infrastructure.ai.** -> langchain",
-    "job_helper.infrastructure.ai.** -> langchain_core",
-    "job_helper.infrastructure.ai.** -> langchain_ollama",
-    "job_helper.infrastructure.ai.** -> langgraph",
-    "job_helper.infrastructure.ai.** -> ollama",
     "job_helper.infrastructure.memory -> ollama",
     "job_helper.infrastructure.memory.** -> ollama",
 ]
 unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+name = "LangChain, LangGraph y LangSmith fuera de job_helper"
+type = "forbidden"
+source_modules = ["job_helper"]
+forbidden_modules = ["langchain", "langchain_core", "langchain_ollama", "langgraph", "langsmith"]
 
 [[tool.importlinter.contracts]]
 name = "Mem0 y el cliente de Qdrant solo en infrastructure.memory"

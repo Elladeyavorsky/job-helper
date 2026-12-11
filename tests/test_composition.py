@@ -1,13 +1,15 @@
 """La raíz de composición, siempre con rutas explícitas o sin abrir nada."""
 
+import asyncio
 import inspect
 import os
 import socket
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from threading import get_ident
 from typing import ClassVar
 
-import httpx
 import pytest
 
 from job_helper import composition
@@ -20,13 +22,12 @@ from job_helper.application import (
     SelectedAndScoredOffers,
 )
 from job_helper.domain import (
-    AspectScore,
     MarkedOffer,
     Offer,
     OfferCard,
     OfferMark,
-    RubricAspect,
     SimilarOffer,
+    domain_error,
 )
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -88,7 +89,7 @@ def test_check_loads_example_templates() -> None:
     )
 
     assert check.execute() == ProfileAndCriteriaCheck(
-        planned_searches=3, max_searches=3
+        planned_searches=3, max_searches=3, dominated_terms=5, learning_terms=3
     )
 
 
@@ -152,135 +153,60 @@ def test_select_offers_reports_missing_file(
 
 
 @pytest.mark.parametrize(
-    ("environ", "model", "base_url"),
+    ("environ", "base_url"),
     [
-        ({}, "llama3.2", "http://localhost:11434"),
+        ({}, "http://localhost:11434"),
+        ({"OLLAMA_BASE_URL": " \t\n"}, "http://localhost:11434"),
         (
-            {"OLLAMA_MODEL": "", "OLLAMA_BASE_URL": ""},
-            "llama3.2",
-            "http://localhost:11434",
-        ),
-        (
-            {"OLLAMA_MODEL": "   ", "OLLAMA_BASE_URL": " \t\n"},
-            "llama3.2",
-            "http://localhost:11434",
-        ),
-        (
-            {"OLLAMA_MODEL": "otro", "OLLAMA_BASE_URL": "http://127.0.0.1:9999"},
-            "otro",
-            "http://127.0.0.1:9999",
-        ),
-        (
-            {"OLLAMA_MODEL": " otro ", "OLLAMA_BASE_URL": " http://127.0.0.1:9999\n"},
-            "otro",
+            {"OLLAMA_MODEL": "ignorado", "OLLAMA_BASE_URL": " http://127.0.0.1:9999\n"},
             "http://127.0.0.1:9999",
         ),
     ],
 )
-def test_read_ollama_settings(
-    environ: dict[str, str], model: str, base_url: str
-) -> None:
-    # Escenario 16 y CB-08
+def test_read_ollama_settings(environ: dict[str, str], base_url: str) -> None:
     assert composition.read_ollama_settings(environ) == composition.OllamaSettings(
-        model=model, base_url=base_url
+        base_url=base_url
     )
 
 
-def test_score_offers_uses_environment_settings(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # RF-08
-    created: list[dict[str, str]] = []
-    monkeypatch.setattr(
-        composition, "OllamaOfferScorer", lambda **kwargs: created.append(kwargs)
-    )
-
-    composition.build_score_offers(
+def test_score_offers_works_without_memory_or_network() -> None:
+    use_case = composition.build_score_offers(
         profile_path=PROFILE_EXAMPLE,
         criteria_path=CRITERIA_EXAMPLE,
         offers_path=OFFERS_EXAMPLE,
-        environ={"OLLAMA_MODEL": "otro", "OLLAMA_BASE_URL": "http://127.0.0.1:9999"},
     )
+    assert use_case.execute() == use_case.execute()
+    assert FakeOfferMemory.created == []
 
-    assert created == [{"model": "otro", "base_url": "http://127.0.0.1:9999"}]
 
-
-def test_score_offers_without_offers(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Escenario 17 y CB-01
-    def no_network(self: object, request: httpx.Request) -> httpx.Response:
-        raise AssertionError("no debe llamar al modelo")
-
-    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", no_network)
-    profile = tmp_path / "profile.md"
-    criteria = tmp_path / "criteria.yaml"
+def test_score_offers_without_offers(tmp_path: Path) -> None:
     offers = tmp_path / "offers.yaml"
-    profile.write_bytes(PROFILE_EXAMPLE.read_bytes())
-    criteria.write_bytes(CRITERIA_EXAMPLE.read_bytes())
     offers.write_text("[]\n", encoding="utf-8")
 
     scored = composition.build_score_offers(
-        profile_path=profile,
-        criteria_path=criteria,
-        offers_path=offers,
-        environ={},
-    ).execute()
-
-    assert scored == ScoredOffers(best=(), unscored=())
-
-
-def test_select_and_score_offers_uses_environment_settings(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Escenario 10 y RF-07
-    created: list[dict[str, str]] = []
-    monkeypatch.setattr(
-        composition, "OllamaOfferScorer", lambda **kwargs: created.append(kwargs)
-    )
-
-    composition.build_select_and_score_offers(
         profile_path=PROFILE_EXAMPLE,
         criteria_path=CRITERIA_EXAMPLE,
-        offers_path=OFFERS_EXAMPLE,
-        database_path=tmp_path / "offers.sqlite3",
-        environ={"OLLAMA_MODEL": "otro", "OLLAMA_BASE_URL": "http://127.0.0.1:9999"},
-    )
+        offers_path=offers,
+    ).execute()
 
-    assert created == [{"model": "otro", "base_url": "http://127.0.0.1:9999"}]
+    assert scored == ScoredOffers(best=())
 
 
-def test_select_and_score_offers_without_offers(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Escenario 10 y CB-01
-    def no_network(self: object, request: httpx.Request) -> httpx.Response:
-        raise AssertionError("no debe llamar al modelo")
-
-    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", no_network)
-    profile = tmp_path / "profile.md"
-    criteria = tmp_path / "criteria.yaml"
+def test_select_and_score_offers_without_offers(tmp_path: Path) -> None:
     offers = tmp_path / "offers.yaml"
-    profile.write_bytes(PROFILE_EXAMPLE.read_bytes())
-    criteria.write_bytes(CRITERIA_EXAMPLE.read_bytes())
     offers.write_text("[]\n", encoding="utf-8")
 
     result = composition.build_select_and_score_offers(
-        profile_path=profile,
-        criteria_path=criteria,
+        profile_path=PROFILE_EXAMPLE,
+        criteria_path=CRITERIA_EXAMPLE,
         offers_path=offers,
         database_path=tmp_path / "data" / "offers.sqlite3",
-        environ={"OLLAMA_MODEL": "otro", "OLLAMA_BASE_URL": "http://127.0.0.1:9999"},
+        environ={"OLLAMA_BASE_URL": "http://127.0.0.1:9999"},
     ).execute()
 
-    # La memoria no depende del contenido: solo se comprueban los grupos.
-    assert (result.best, result.left_out, result.rejected, result.unscored) == (
-        (),
-        (),
-        (),
-        (),
+    assert result == SelectedAndScoredOffers(
+        best=(), left_out=(), rejected=(), memory_available=True
     )
-    assert type(result) is SelectedAndScoredOffers
     assert not (tmp_path / "data").exists()
 
 
@@ -311,31 +237,7 @@ def test_activity_log_path() -> None:
     assert composition.ACTIVITY_LOG_PATH.parent == composition.DATABASE_PATH.parent
 
 
-class FixedScorer:
-    """Puntúa siempre igual y anota las ofertas que recibe."""
-
-    def __init__(self, *, model: str, calls: list[str]) -> None:
-        self.model = model
-        self._calls = calls
-
-    def score_aspects(self, *, offer: Offer, **_: object) -> tuple[AspectScore, ...]:
-        self._calls.append(offer.offer_id)
-        return tuple(
-            AspectScore(aspect=aspect, score=90, reason="motivo")
-            for aspect in RubricAspect
-        )
-
-
-def test_marks_and_scores_persist_between_runs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Escenarios 1, 4 y 5 con los ficheros de ejemplo y la base de datos real.
-    calls: list[str] = []
-    monkeypatch.setattr(
-        composition,
-        "OllamaOfferScorer",
-        lambda *, model, base_url: FixedScorer(model=model, calls=calls),
-    )
+def test_marks_and_scores_persist_between_runs(tmp_path: Path) -> None:
     database = tmp_path / "data" / "offers.sqlite3"
 
     def run() -> SelectedAndScoredOffers:
@@ -348,9 +250,7 @@ def test_marks_and_scores_persist_between_runs(
         ).execute()
 
     first = run()
-    assert calls == ["ejemplo-001", "ejemplo-002"]
     assert run() == first
-    assert len(calls) == 2
 
     marked = composition.build_mark_offer(database_path=database).execute(
         offer_id="ejemplo-001", mark="applied"
@@ -364,7 +264,6 @@ def test_marks_and_scores_persist_between_runs(
     )
     assert unmarked.mark is None
     assert run() == first
-    assert len(calls) == 2
 
 
 def test_select_and_score_offers_default_paths() -> None:
@@ -396,7 +295,6 @@ def test_default_paths() -> None:
     assert parameters["profile_path"].default == REPOSITORY_ROOT / "profile.md"
     assert parameters["criteria_path"].default == REPOSITORY_ROOT / "criteria.yaml"
     assert parameters["offers_path"].default == REPOSITORY_ROOT / "offers.yaml"
-    assert parameters["environ"].default is os.environ
 
 
 def test_chrome_profile_path_and_login_builder(
@@ -436,90 +334,139 @@ def test_chrome_profile_path_and_login_builder(
 
 
 class RecordingChromeSession:
-    """Sesión de LinkedIn que solo anota la ruta del perfil con la que se creó."""
+    """Anota la comprobación de sesión y el hilo en que se ejecuta."""
 
     created: ClassVar[list[Path]] = []
+    checked: ClassVar[list[int]] = []
 
     def __init__(self, profile_path: Path) -> None:
-        RecordingChromeSession.created.append(profile_path)
+        self.created.append(profile_path)
 
     def log_in(self) -> None:
         raise AssertionError("la lectura no inicia sesión")
 
     def check(self) -> None:
-        pass
+        self.checked.append(get_ident())
 
 
 class RecordingChromeOfferBoard:
-    """Portal que anota la ruta del perfil y devuelve una tarjeta con una oferta."""
+    """Portal de prueba con una tarjeta que aparece en todas las búsquedas."""
 
     created: ClassVar[list[Path]] = []
+    opened: ClassVar[list[str]] = []
 
-    def __init__(self, profile_path: Path) -> None:
-        RecordingChromeOfferBoard.created.append(profile_path)
+    def __init__(self, profile_path: Path, *, session: RecordingChromeSession) -> None:
+        self.created.append(profile_path)
+        self.session = session
+
+    @contextmanager
+    def open_reading(self) -> Iterator["RecordingChromeOfferBoard"]:
+        yield self
 
     def search(self, query: object) -> tuple[OfferCard, ...]:
+        assert self.session.checked[-1] == get_ident()
         return (
             OfferCard(
-                offer_id="https://example.com/jobs/1",
-                url="https://example.com/jobs/1",
+                offer_id="1",
+                url="https://www.linkedin.com/jobs/view/1",
                 title="Ingeniero de datos",
                 company="Empresa",
             ),
         )
 
-    def open_offer(self, url: str) -> Offer:
+    def open_offer(self, card: OfferCard) -> Offer:
+        assert self.session.checked[-1] == get_ident()
+        self.opened.append(card.offer_id)
         return Offer(
-            offer_id=url,
-            url=url,
-            title="Ingeniero de datos",
-            company="Empresa",
-            description="Descripción",
+            offer_id=card.offer_id,
+            url=card.url,
+            title=card.title,
+            company=card.company,
+            description="Descripción de Python.",
         )
 
 
 def test_read_and_select_linkedin_offers_wiring(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Escenario 7
-    RecordingChromeSession.created = []
-    RecordingChromeOfferBoard.created = []
-    scorer_kwargs: list[dict[str, str]] = []
-    calls: list[str] = []
+    monkeypatch.setattr(RecordingChromeSession, "created", [])
+    monkeypatch.setattr(RecordingChromeSession, "checked", [])
+    monkeypatch.setattr(RecordingChromeOfferBoard, "created", [])
+    monkeypatch.setattr(RecordingChromeOfferBoard, "opened", [])
     monkeypatch.setattr(composition, "ChromeLinkedInSession", RecordingChromeSession)
     monkeypatch.setattr(composition, "ChromeOfferBoard", RecordingChromeOfferBoard)
-    monkeypatch.setattr(
-        composition,
-        "OllamaOfferScorer",
-        lambda *, model, base_url: (
-            scorer_kwargs.append({"model": model, "base_url": base_url})
-            or FixedScorer(model=model, calls=calls)
-        ),
-    )
     chrome_profile = tmp_path / "chrome-profile"
     database = tmp_path / "data" / "offers.sqlite3"
     activity_log = tmp_path / "data" / "linkedin_activity.log"
-
+    block_path = tmp_path / "data" / "run-block"
     use_case = composition.build_read_and_select_linkedin_offers(
         profile_path=PROFILE_EXAMPLE,
         criteria_path=CRITERIA_EXAMPLE,
         database_path=database,
         activity_log_path=activity_log,
         chrome_profile_path=chrome_profile,
-        environ={"OLLAMA_MODEL": "otro", "OLLAMA_BASE_URL": "http://127.0.0.1:9999"},
+        run_block_path=block_path,
+        environ={"OLLAMA_BASE_URL": "http://127.0.0.1:9999"},
     )
     assert isinstance(use_case, ReadAndSelectLinkedInOffers)
 
-    result = use_case.execute()
+    async def from_notebook() -> None:
+        first = use_case.execute()
+        second = use_case.execute()
+        assert first.offers_read == 1
+        assert first.searches == 3
+        assert second.offers_opened == 0
+        assert all(thread != get_ident() for thread in RecordingChromeSession.checked)
 
-    assert RecordingChromeSession.created == [chrome_profile]
-    assert RecordingChromeOfferBoard.created == [chrome_profile]
-    assert activity_log.exists()
-    assert database.exists()
-    assert scorer_kwargs == [{"model": "otro", "base_url": "http://127.0.0.1:9999"}]
-    assert calls == ["https://example.com/jobs/1"]
-    assert result.offers_read == 1
-    assert result.searches >= 1
+    asyncio.run(from_notebook())
+
+    assert (
+        RecordingChromeSession.created
+        == RecordingChromeOfferBoard.created
+        == [chrome_profile]
+    )
+    assert RecordingChromeOfferBoard.opened == ["1"]
+    assert activity_log.exists() and database.exists()
+    assert FakeOfferMemory.created[0]["ollama_base_url"] == "http://127.0.0.1:9999"
+
+    block_path.touch()
+    with pytest.raises(DomainError, match="run.blocked"):
+        use_case.execute()
+    assert len(RecordingChromeSession.checked) == 2
+
+
+def test_linkedin_risk_leaves_real_block_and_activity_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class RiskAtSession(RecordingChromeSession):
+        def check(self) -> None:
+            raise domain_error(
+                "linkedin",
+                "risk",
+                field="session_closed",
+                source="https://www.linkedin.com/login",
+            )
+
+    monkeypatch.setattr(composition, "ChromeLinkedInSession", RiskAtSession)
+    monkeypatch.setattr(composition, "ChromeOfferBoard", RecordingChromeOfferBoard)
+    block_path = tmp_path / "data" / "run-block"
+    log = tmp_path / "data" / "linkedin_activity.log"
+    use_case = composition.build_read_and_select_linkedin_offers(
+        profile_path=PROFILE_EXAMPLE,
+        criteria_path=CRITERIA_EXAMPLE,
+        database_path=tmp_path / "data" / "offers.sqlite3",
+        activity_log_path=log,
+        run_block_path=block_path,
+        chrome_profile_path=tmp_path / "chrome-profile",
+    )
+
+    with pytest.raises(DomainError, match="linkedin.risk"):
+        use_case.execute()
+
+    assert block_path.is_file()
+    assert "stop session_closed" in log.read_text()
+    with pytest.raises(DomainError, match="run.blocked"):
+        use_case.execute()
 
 
 def test_read_and_select_linkedin_offers_builder_does_not_touch_disk(
@@ -538,6 +485,8 @@ def test_read_and_select_linkedin_offers_builder_does_not_touch_disk(
     assert parameters["criteria_path"].default == composition.CRITERIA_PATH
     assert parameters["database_path"].default == composition.DATABASE_PATH
     assert parameters["activity_log_path"].default == composition.ACTIVITY_LOG_PATH
+    assert parameters["run_block_path"].default == composition.RUN_BLOCK_PATH
+    assert composition.RUN_BLOCK_PATH == REPOSITORY_ROOT / "data" / "run-block"
     assert parameters["chrome_profile_path"].default == composition.CHROME_PROFILE_PATH
     assert parameters["environ"].default is os.environ
 
@@ -574,16 +523,11 @@ def test_read_and_select_linkedin_offers_checks_profile_before_chrome(
             calls.append("check")
 
     class SilentChromeOfferBoard:
-        def __init__(self, profile_path: Path) -> None:
+        def __init__(self, profile_path: Path, *, session: SilentChromeSession) -> None:
             pass
 
-        def search(self, query: object) -> tuple[OfferCard, ...]:
-            calls.append("search")
-            return ()
-
-        def open_offer(self, url: str) -> Offer:
-            calls.append("open")
-            raise AssertionError("no debe abrirse ninguna oferta")
+        def open_reading(self) -> None:
+            raise AssertionError("no debe abrirse Chrome")
 
     monkeypatch.setattr(composition, "ChromeLinkedInSession", SilentChromeSession)
     monkeypatch.setattr(composition, "ChromeOfferBoard", SilentChromeOfferBoard)
