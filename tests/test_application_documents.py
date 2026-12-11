@@ -79,6 +79,8 @@ def test_drafts_only_for_the_shortlist_and_checks_keyword_evidence(
             4,
             6,
         ]
+        guide = payload["messages"][0]["content"]
+        assert "Use first person" in guide and "pick the CV project" in guide
         context = json.loads(payload["messages"][1]["content"])
         assert "candidata@example.com" not in request.content.decode()
         sent.append(context["oferta"])
@@ -91,7 +93,7 @@ def test_drafts_only_for_the_shortlist_and_checks_keyword_evidence(
                             "priorities": [3, 4],
                             "language": "en",
                             "opening": "I am applying to work on the workflow automation described in your posting.",
-                            "example": "I built an n8n workflow to validate incoming files and documented its behavior.",
+                            "example": "I built an n8n workflow to validate incoming files (ID 4). In my",
                             "closing": "I would welcome a conversation about the file intake requirements.",
                             "keywords": [
                                 "workflow automation",
@@ -132,9 +134,18 @@ def test_drafts_only_for_the_shortlist_and_checks_keyword_evidence(
     assert resume.tables == [] and letter.tables == []
     assert resume.sections[0].header.paragraphs[0].text == ""
     assert pair.resume.stat().st_mode & 0o777 == 0o600
-    assert str(offer.company) in "\n".join(
-        paragraph.text for paragraph in letter.paragraphs
+    assert [paragraph.text for paragraph in letter.paragraphs][:2] == [
+        "Dear recruiting team,",
+        f"I'm applying for the {offer.title} role at {offer.company}.",
+    ]
+    assert (
+        letter.paragraphs[3].text
+        == "I built an n8n workflow to validate incoming files."
     )
+    assert [paragraph.text for paragraph in letter.paragraphs][-2:] == [
+        "Thank you for your time,",
+        "Candidata Ejemplo",
+    ]
     assert "Kubernetes" not in "\n".join(paragraphs)
 
 

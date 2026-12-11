@@ -16,16 +16,23 @@ from job_helper.domain import fail
 from job_helper.domain.application_documents import ApplicationDocumentDraft, Curriculum
 
 _LETTER_TEXT = {
-    "en": ("Application for {title}", "Dear {company} hiring team,", "Kind regards,"),
+    "en": (
+        "Application for {title}",
+        "Dear recruiting team,",
+        "I'm applying for the {title} role at {company}.",
+        "Thank you for your time,",
+    ),
     "es": (
         "Candidatura para {title}",
-        "Estimado equipo de selección de {company}:",
-        "Un cordial saludo,",
+        "Hola, equipo de selección:",
+        "Me gustaría presentar mi candidatura al puesto de {title} en {company}.",
+        "Gracias por vuestro tiempo,",
     ),
     "fr": (
         "Candidature au poste de {title}",
-        "Bonjour à l’équipe de recrutement de {company},",
-        "Bien cordialement,",
+        "Bonjour,",
+        "Je vous écris pour postuler au poste de {title} chez {company}.",
+        "Merci pour votre temps,",
     ),
 }
 _CV_STYLES = {
@@ -124,12 +131,10 @@ def _letter(
     curriculum: Curriculum, draft: ApplicationDocumentDraft, *, title: str, company: str
 ) -> bytes:
     document = _document(cv=False)
-    subject, greeting, closing = _LETTER_TEXT[draft.language]
-    heading = subject.format(title=title)
-    document.core_properties.title = heading
-    document.add_paragraph(curriculum.name, style="Title")
-    document.add_paragraph(heading, style="Heading 1")
-    document.add_paragraph(greeting.format(company=company))
+    subject, greeting, opening, closing = _LETTER_TEXT[draft.language]
+    document.core_properties.title = subject.format(title=title)
+    document.add_paragraph(greeting)
+    document.add_paragraph(opening.format(title=title, company=company))
     for paragraph in draft.paragraphs:
         document.add_paragraph(paragraph)
     document.add_paragraph(closing)
